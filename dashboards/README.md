@@ -1,35 +1,24 @@
 # Dashboards
 
-**One notebook.** `propgf-kernel-public.py` is the ProPGF monitoring dashboard, hosted in the
-`filecoin` org on artio.so (formerly oso.xyz) as `propgf-kernel-health-live`:
+**One public page.** The ProPGF monitoring dashboard is an OSO static page in the `filecoin` org on artio.so:
 
-<https://www.artio.so/filecoin/propgf-kernel-health-live/view>
+<https://www.artio.so/filecoin/pages/propgf-kernel-health-live>
 
-The `/view` suffix matters — that URL is readable without an account, while the bare
-`/filecoin/propgf-kernel-health-live` is the editor path and redirects to `/login`.
+It is rebuilt by its dataset schedule (09:55, 11:55, 13:55 UTC), after the mart dataset
+`filpgf_public` rebuilds at 08:30, and reads the two `filecoin.filpgf_public.*` mart tables and
+nothing else. The old `/filecoin/propgf-kernel-health-live` and `.../view` addresses redirect to it.
 
-It reads the two `filecoin.filpgf_public.*` mart tables and nothing else, queries live and embeds
-no data, so any OSO API key reproduces every number on it.
+The page source lives in OSO: model `propgf_kernel_health_live` in dataset
+`propgf_kernel_health_live_page`, a Python UDM that renders the HTML, linked to the page by a
+STATIC_PAGE action. A copy is in `oso/propgf_kernel_health_live.py`.
 
-**Publishing is automatic, and verified.** `published-page.yml` republishes on every push to
-this notebook and again daily at 09:10 UTC, then proves the result. It was manual until
-2026-09-20, and manual lost every time: twice in one afternoon on 2026-09-14, and again on
-2026-09-20 when the mart rebuilt to a new day and the page kept serving the previous one.
-
-CI publishes from a **checkout of `main`**, which is what makes "hosted == main" true by
-construction rather than by someone remembering. To do it by hand:
-`OSO_API_KEY=... uv run python scripts/publish_page.py`.
-
-**Two independent faults, and a hash only sees one.**
-`publishedNotebookByName{sourceHash}` is exactly `sha256sum` of this file, so it catches SOURCE
-drift — a change merged and never republished. It is blind to DATA staleness: a published
-notebook renders whatever it queried into a *static* page, so when the mart gains a day the
-numbers go old under an unchanged hash. `scripts/check_published_page.py` now reads the page's
-own provenance line ("as of `<date>` … `<b>N</b>` daily rows") and compares it with the mart.
-
-The two need different fixes and they are not interchangeable: `publishNotebook(force:true)`
-re-renders the *platform's* stored source (refreshes data, cannot fix drift), while uploading the
-file replaces that source (fixes both). `fpm.published_page.publish_action` picks.
+**`propgf-kernel-public.py` is no longer the published surface.** The marimo notebook is kept as a
+local view (`uv run marimo run dashboards/propgf-kernel-public.py`) and because
+`tests/test_outage_policy.py` reads its `PLATFORM_OUTAGES` policy. The notebook publish workflow,
+`scripts/publish_page.py`, `scripts/check_published_page.py` and `fpm.published_page` were removed
+(2026-12-16): the notebook is not what readers see, so a freshness check on it would raise false
+alarms. A stale static page shows as an old `latestRevision.createdAt` from
+`staticPageByName(orgName, name)` in the OSO GraphQL API.
 
 ## Two notebooks were retired on 2026-09-14
 

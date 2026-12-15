@@ -208,27 +208,10 @@ def test_the_filtered_variant_restores_exactly_the_shape_that_failed():
     assert mod._filtered_variant(got).count("status=success") == 1
 
 
-def test_the_published_page_check_is_quarantined_too():
-    """Live network, like the smokes. Tests stay offline-deterministic."""
-    import pathlib
-
-    assert pathlib.Path("scripts/check_published_page.py").exists()
-    offenders = [
-        p.name
-        for p in pathlib.Path("tests").glob("*.py")
-        if "check_published_page" in p.read_text() and p.name != "test_guards_capture.py"
-    ]
-    assert not offenders, f"live script imported by tests: {offenders}"
-
-
-def test_how_publishing_works_is_documented_where_someone_would_look():
-    """Publishing went automatic on 2026-09-20; the README has to say so, and has to keep saying
-    that a hash cannot see data staleness -- that asymmetry is the whole reason the check grew a
-    second half, and it is the thing a reader will otherwise assume away."""
+def test_the_dashboards_readme_names_the_static_page_and_its_schedule():
     import pathlib
 
     readme = pathlib.Path("dashboards/README.md").read_text()
-    assert "Publishing is automatic" in readme
-    assert "sourceHash" in readme
-    assert "publish_page.py" in readme
-    assert "blind to DATA staleness" in readme
+    assert "https://www.artio.so/filecoin/pages/propgf-kernel-health-live" in readme
+    assert "OSO static page" in readme
+    assert "09:55, 11:55, 13:55 UTC" in readme

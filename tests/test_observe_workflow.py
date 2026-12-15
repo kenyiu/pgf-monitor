@@ -1,8 +1,7 @@
-"""The nightly workflow is the only thing standing between this repo and a dead time series.
+"""The manual observe workflow, kept after the readings moved to OSO (2026-12-15).
 
-These assertions are deliberately about the properties that silently break a scheduled job:
-it must actually be scheduled, it must be able to write back, and it must not quietly record a
-night of indeterminate readings when its credentials are missing.
+It no longer runs on a schedule. When someone dispatches it, it must still be able to write back,
+and it must not quietly record a run of indeterminate readings when its credentials are missing.
 """
 
 from pathlib import Path
@@ -21,10 +20,11 @@ def test_workflow_exists():
     assert WORKFLOW.is_file()
 
 
-def test_it_is_actually_scheduled():
-    triggers = _workflow()[True]
-    assert "schedule" in triggers, "a nightly job that only runs on demand is not a nightly job"
-    assert triggers["schedule"][0]["cron"]
+def test_it_is_not_scheduled():
+    assert "schedule" not in _workflow()[True], (
+        "readings come from the OSO model filecoin.pgf_monitor.pgf_monitor_readings; a second "
+        "nightly writer would put two methods on the same day"
+    )
 
 
 def test_it_can_be_run_by_hand():
@@ -85,19 +85,3 @@ def test_the_blackout_check_runs_after_the_writes():
     assert body.index("git commit") < guard
     assert body.index("scripts/observations.py upload") < guard
     assert body.index("scripts.exports upload") < guard
-
-
-def test_the_schedule_leaves_the_mart_time_to_rebuild():
-    """The cron must fire early enough that the republish beats the downstream UDM DAG.
-
-    `filpgf_public` rebuilds on a fixed daily chain starting with staging_external at 07:00 UTC.
-    A run whose republish lands after that shows the day's readings in the mart 24 hours late.
-    A 40-metric run measured 23 minutes on 2026-08-25 and GitHub fired the cron 9 minutes late,
-    so anything at or after 06:00 is cutting into the margin rather than leaving one.
-    """
-    cron = _workflow()[True]["schedule"][0]["cron"]
-    minute, hour = cron.split()[0], cron.split()[1]
-    assert hour.isdigit() and int(hour) < 6, (
-        f"observe is scheduled at {hour}:{minute} UTC; staging_external starts 07:00 and a "
-        f"40-metric run takes ~23m plus up to ~10m of scheduler lag"
-    )

@@ -188,8 +188,8 @@ scripts/demo_reviewer_flow.sh          # offline end-to-end demo of this whole g
 ```
 
 The public dashboard renders the kernel taxonomy with live SLA status per function and
-per-function source history — hosted at
-<https://www.artio.so/filecoin/propgf-kernel-health-live/view>, or run it locally:
+per-function source history — published as the OSO static page
+<https://www.artio.so/filecoin/pages/propgf-kernel-health-live> (rebuilt at 09:55, 11:55 and 13:55 UTC from the public mart), or run the marimo version locally:
 
 ```bash
 uv sync --extra dashboards

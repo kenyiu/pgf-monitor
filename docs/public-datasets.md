@@ -23,10 +23,11 @@ per-day count is the health signal — if it stops matching the number of live c
 upstream has stalled. The cumulative total keeps rising even during a stall (early history is
 sparse: 875 rows spread over 378 distinct `sample_date`s), so it can never detect one.
 
-**Reference implementation.** [`propgf-kernel-health-live`](https://www.artio.so/filecoin/propgf-kernel-health-live/view)
-is a working consumer of exactly these two tables and nothing else — source in this repo at
-`dashboards/propgf-kernel-public.py`. It embeds no data and queries live, so any OSO API key
-reproduces every number on it. Read it as the worked example of this contract. Note that the
+**Reference implementation.** [`propgf-kernel-health-live`](https://www.artio.so/filecoin/pages/propgf-kernel-health-live)
+is a working consumer of exactly these two tables and nothing else. It is an OSO static page,
+rebuilt at 09:55, 11:55 and 13:55 UTC by its render model (source in this repo at
+`oso/propgf_kernel_health_live.py`). The marimo notebook `dashboards/propgf-kernel-public.py`
+is the local equivalent and queries live, so any OSO API key reproduces every number on it. Read it as the worked example of this contract. Note that the
 the internal committee view that read private models was retired on 2026-09-14;
 it is not a consumer of this contract.
 
@@ -39,10 +40,12 @@ Neither a threshold nor a verdict can be *derived* from a reading: a bar is a pr
 is a human judgment. The bar is joined in upstream, so it arrives on the row. Adjudicated verdicts
 are not in the mart at all — they live in `filecoin.filpgf_sla_verdicts.filpgf_sla_verdicts`.
 
-The landing tables this repo republishes nightly — `filpgf_kernel_functions`,
-`filpgf_kernel_metrics`, `filpgf_sla_observations` and `filpgf_sla_thresholds`, each
-`filecoin.<name>.<name>` — are public too, but they are the mart's inputs: unjoined, and keyed only
-on `(team, function_id, metric)`. Query them only if you are rebuilding the mart.
+The mart's inputs live in the filecoin OSO org, dataset `pgf_monitor` (since 2026-12-15):
+`pgf_sla_observations_daily`, `pgf_sla_thresholds_daily`, `pgf_kernel_functions` and
+`pgf_kernel_metrics`, each `filecoin.pgf_monitor.<name>`. They are unjoined and keyed only on
+`(team, function_id, metric)`. Query them only if you are rebuilding the mart. The old landing
+names (`filecoin.filpgf_sla_observations.filpgf_sla_observations` and the other three) still answer:
+each is now a model that reads the table above.
 
 ## The join
 

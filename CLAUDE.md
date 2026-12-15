@@ -14,11 +14,11 @@ uv run python scripts/validate_draft.py --all          # drafts: schema+kernel+S
 uv run python -m scripts.validate_pr registry/<team>.yaml   # the PR gate, locally
 uv run python scripts/promote_draft.py registry/drafts/<team>.yaml --add-allowlist
 uv run fpm review <team> [--store DIR] [--dev-auto-approve] [--live --live-oso --oso-org UUID]
-uv run fpm observe [teams...] [--as-of DATE] [--dry-run] [--workers N] [--live-oso --oso-org UUID]  # readings only -> data/observations.csv; N metrics at once (default 5), failed fetches retried twice at the end
+uv run fpm observe [teams...] [--as-of DATE] [--dry-run] [--workers N] [--live-oso --oso-org UUID]  # manual run only, readings -> data/observations.csv (frozen archive, see below); N metrics at once (default 5), failed fetches retried twice at the end
 uv run fpm report <team> --link URL [--intent "..."] [--out FILE]   # draft an entry from a URL
 uv run fpm land --store DIR --oso-org UUID [--public-name N --private-name N]
 uv run fpm contract <team> [--facts FILE] [--out FILE]   # render a grant contract from manifest + contracts/<team>.facts.yaml
-uv run python scripts/observations.py void --date D --team T --function-id F --metric M --note "..."  # null a reading that is WRONG, not missing
+uv run python scripts/observations.py void --date D --team T --function-id F --metric M --note "..."  # archive CSV only; live voids/backfills are rows in the OSO corrections table
 uv run python -m scripts.exports write                  # regenerate data/kernel_{functions,metrics}.csv from registry/
 uv run python -m scripts.exports upload --oso-org UUID  # regenerate, then republish both public static models
 scripts/demo_project_flow.sh / scripts/demo_reviewer_flow.sh        # offline end-to-end demos
@@ -115,13 +115,18 @@ the community use): `query-gtm-pipeline` (sales pipeline: `gtm_pipeline_by_stage
   because these two tables are a metric inventory and a funding column would invite joins that
   judge a team's readings against what it was paid. `grant_ref` is the join key for anyone who
   wants that; Karma issues it publicly.
-- `data/observations.csv` (values) and `data/thresholds.csv` (the bar as it stood that day) are
-  the system of record for the time series — OSO's `filpgf_sla_observations` and
-  `filpgf_sla_thresholds` are full-table republishes of them. Never hand-edit either, and never
-  write them except through `fpm.observations` / `fpm.thresholds`, which normalize the date and
-  dedupe the day. Compliance is NOT stored: the dashboard joins the two on
-  (observed_at, team, function_id, metric) and derives pass/fail/unscored/indeterminate at render,
-  so a corrected threshold fixes history instead of leaving it judged against a superseded bar.
+- **The OSO tables are the system of record for the time series (2026-12-15).** The model
+  `filecoin.pgf_monitor.pgf_monitor_readings` (source copy in `oso/`, hourly, reads `registry/*.yaml`
+  from main at run time) feeds the daily views `filecoin.pgf_monitor.pgf_sla_observations_daily` and
+  `filecoin.pgf_monitor.pgf_sla_thresholds_daily`, which the mart reads. A backfill or a void is a row
+  in the OSO corrections table `filecoin.pgf_monitor_records.corrections` (steps in `oso/README.md`), never a CSV edit. `data/observations.csv` and `data/thresholds.csv`
+  stay in the repo as a FROZEN archive up to 2026-12-15: do not write them. `observe.yml` has no
+  schedule and is a manual run only. The rules below describe how the archive and the old writers
+  (`fpm.observations`, `fpm.thresholds`, `scripts/observations.py`) behaved; they explain the
+  history, not the live path. Compliance is NOT stored: the dashboard joins observations and
+  thresholds on (observed_at, team, function_id, metric) and derives
+  pass/fail/unscored/indeterminate at render, so a corrected threshold fixes history instead of
+  leaving it judged against a superseded bar.
   **Two grains, differing by one field:** `row_key` dedupes on (observed_at, team, function_id,
   metric, METHOD); the mart and both dashboards join on the same four WITHOUT method. So a
   `backfill:` row lands BESIDE a `nightly` one for the same day and draws a second point -- skip any
@@ -150,7 +155,7 @@ the community use): `query-gtm-pipeline` (sales pipeline: `gtm_pipeline_by_stage
 - Nothing unattended may write a verdict, and this is now ENFORCED, not just stated:
   `fpm.land.assert_adjudicated` refuses any batch carrying `approver="dev-auto"` (what
   `fpm review --dev-auto-approve` stamps), whole and before publishing anything.
-  `.github/workflows/observe.yml` runs `fpm observe` (fetch + evaluate, no model);
+  `fpm observe` (manual `observe.yml` run; fetch + evaluate, no model);
   `scripts/run_full_review.sh` refreshes the observation/threshold series and lands NOTHING;
   adjudication stays `fpm review` with a human.
 - Tests are offline-deterministic; anything live goes in `scripts/live_*_smoke.py`
@@ -208,6 +213,9 @@ the community use): `query-gtm-pipeline` (sales pipeline: `gtm_pipeline_by_stage
   `.github/workflows/deploy-udms.yml` deploys `udms/**` on merge to main via
   `scripts/deploy_udms.py`; never edit the model on the platform, the next deploy overwrites it.
   A second UDM needs the same shape (parse-only, public upstream, public table) or a new decision.
+  The readings models (2026-12-15) are NOT here: they live in OSO, with a copy in `oso/`. Release
+  them on the platform only, forwards-only, with new columns at the end. A plain release recomputes
+  the model and drops every past reading, so `deploy_udms.py` must never deploy them.
 - `fpm review` team name = `registry/<name>.yaml` filename stem.
 - Trino timestamp literals: `'YYYY-MM-DD HH:MM:SS'` (space, no T, no offset).
 - A manifest may omit `sla.threshold` entirely — that is "measured, not scored", and it is the
@@ -223,19 +231,18 @@ the community use): `query-gtm-pipeline` (sales pipeline: `gtm_pipeline_by_stage
 detectors, synthesize, pipeline, store, land, report/, governance/, transform/, kernel, drafts) ·
 `tests/` mirrors it · `registry/` the trust anchor · `udms/` the Python UDMs CI deploys (see above) · `fixtures/` offline responses ·
 `dashboards/` (marimo, `uv sync --extra dashboards`): **ONE notebook**,
-`propgf-kernel-public.py` — the PUBLIC surface, hosted as `propgf-kernel-health-live` and built
-ONLY on the two `filecoin.filpgf_public.*` mart tables. Its public URL needs the `/view` suffix
-(`https://www.artio.so/filecoin/propgf-kernel-health-live/view`); the bare path 307s to `/login`.
+`propgf-kernel-public.py` — the local marimo view of the public dashboard, built
+ONLY on the two `filecoin.filpgf_public.*` mart tables. The PUBLIC surface is the OSO static page
+`propgf-kernel-health-live` (`https://www.artio.so/filecoin/pages/propgf-kernel-health-live`), rebuilt by its dataset schedule (09:55, 11:55, 13:55 UTC, after
+the mart DAG reaches `filpgf_public` at 08:30). Its render model source lives in OSO (model
+`propgf_kernel_health_live`, dataset `propgf_kernel_health_live_page`, a Python UDM linked by a
+STATIC_PAGE action); a copy is `oso/propgf_kernel_health_live.py`. The marimo notebook is no longer
+published and is kept for local use and `tests/test_outage_policy.py`. The notebook publish workflow
+and freshness check were removed on 2026-12-16. The old addresses `/filecoin/propgf-kernel-health-live`
+and `.../view` 307 to the page.
 The web app moved from `www.oso.xyz` to `www.artio.so` on 2026-10-19 (the old host 301s);
 `api.oso.xyz` and `mcp.oso.xyz` did NOT move, so leave those URLs alone.
-Publishing is AUTOMATIC since 2026-09-20 — `published-page.yml` republishes on every push to the
-notebook and daily at 09:10 UTC (after the mart DAG reaches `filpgf_public` at 08:30), retrying at
-11:10 and 13:10 if the mart has not yet reached main's latest reading (it FAILS at 13:10; a page
-equal to a stale mart is not current — 2026-09-30), from a
-CHECKOUT of main so `hosted == main` holds by construction, then verifies both that the hash
-matches AND that the page's rendered `as of` date and row counts equal the mart's — a hash alone
-is blind to data staleness, which is how the page sat a day behind on 2026-09-20 with a green
-check. By hand: `uv run python scripts/publish_page.py`. The internal view
+The internal view
 (`propgf-kernel-health.py`) and the design reference (`propgf-kernel-mockup_v2.py`) were RETIRED on
 2026-09-14, both here and on the platform: the internal one had been published with
 `funding_model_static.*` values rendered into an anonymously-readable page. Anything reading

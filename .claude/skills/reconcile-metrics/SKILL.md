@@ -186,10 +186,10 @@ change is not done until you have checked the copies:
 - **`badges.json`** — regenerate with `uv run python scripts/kernel_coverage.py --badges`. It was
   stale by one for three weeks after four registry changes.
 - **`docs/kernel-coverage.md`** — same script, no `--badges`.
-- **The public dashboard** (`dashboards/propgf-kernel-public.py`, hosted as notebook
-  `propgf-kernel-health-live`) needs NO reconciliation. It queries
-  `filecoin.filpgf_public.kernel_functions` and `kernel_timeseries_metrics_by_project` live and
-  embeds no data, so a registry change reaches it within a day via the mart. Confirm it rather than
+- **The public dashboard** (OSO static page `propgf-kernel-health-live`, render model
+  `oso/propgf_kernel_health_live.py`) needs NO reconciliation. It reads
+  `filecoin.filpgf_public.kernel_functions` and `kernel_timeseries_metrics_by_project` and is
+  rebuilt at 09:55, 11:55 and 13:55 UTC, so a registry change reaches it within a day via the mart. Confirm it rather than
   patch it: check that the mart's function count and the day's row count moved as the registry
   change implies.
 - **There is only ONE dashboard now.** The internal view (`propgf-kernel-health.py`) and the

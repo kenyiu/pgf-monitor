@@ -8,35 +8,9 @@ name: observe
 # Readings only: no synthesizer, no adjudication. Verdicts stay a human act via `fpm review`.
 
 on:
-  schedule:
-    # 05:23 UTC daily. Off the hour AND off the half hour, both of which are cron stampedes.
-    #
-    # The hour is not arbitrary: the readings are only useful once the filpgf_public mart has
-    # rebuilt on top of them, and that DAG is a fixed daily chain in insights-private --
-    # staging_external 07:00 -> entities 07:30 -> metrics 08:00 -> filpgf_public 08:30 UTC.
-    # A republish landing after 07:00 misses staging_external and the mart shows the day's
-    # readings 24 hours late.
-    #
-    # Measured 2026-08-25: 40 metrics took 22m59s wall clock, and GitHub fired the cron ~9
-    # minutes late (06:17 scheduled, 06:26 actual) -- so the old 06:17 finished at 06:49 with
-    # eleven minutes to spare. That margin shrank with every metric added and would have gone
-    # negative on its own. 05:23 leaves about an hour and a half, which absorbs both a longer
-    # run and a late scheduler.
-    #
-    # THERE IS NOW A SECOND CONSTRAINT, AND IT PULLS THE OTHER WAY. Any `kind: oso-sql` metric
-    # reads a table OSO has already ingested, so its freshness depends on that ingestion having
-    # run FIRST. Filecoin Data Portal publishes its parquet around 18:08 UTC carrying data
-    # through the previous day, and the `fdp_raw` loaders (Python UDMs, one per parquet file) are
-    # scheduled 23:40 UTC to pick it up -- about six hours before this job. Until 2026-09-10 the
-    # ingest ran at 06:00 UTC, i.e. 37 minutes AFTER this job, so the nightly silently read
-    # three-day-old data. (`fdp_raw` replaced the `data_portal` ingest on 2026-10-28, after FDP
-    # PR #323 renamed its exports; `data_portal` is frozen and unscheduled.)
-    #
-    # So: if you move this cron, keep it after the 23:40 UTC load and before the 07:00 UTC
-    # staging_external rebuild -- and if you move the ingest, keep it after FDP publishes and
-    # before this job. The oso-sql statements carry a staleness floor so a broken order shows up
-    # as `indeterminate` rather than a stale number, but the floor is a tripwire, not a fix.
-    - cron: "23 5 * * *"
+  # No schedule since 2026-12-15: readings now come from the OSO model
+  # filecoin.pgf_monitor.pgf_monitor_readings (udms/pgf_monitor/, hourly), published daily as
+  # filecoin.pgf_monitor.pgf_sla_observations_daily. This stays as a manual run only.
   workflow_dispatch:
     inputs:
       as_of:
