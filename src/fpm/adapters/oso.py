@@ -2,7 +2,8 @@
 
 The Adapter interface stays synchronous (fetch blocks on the run poll). A non-terminal run within
 poll_attempts, or a FAILED/CANCELED run, yields a value-less Reading so the evaluator returns
-indeterminate. No sleep is used: the FakeOsoClient is deterministic and the live client's own
+indeterminate; the next fetch of that function polls the same run again
+(see `_pending`). No sleep is used: the FakeOsoClient is deterministic and the live client's own
 network latency paces the loop.
 """
 
@@ -83,6 +84,9 @@ class OsoAdapter:
         # The durable name by default. The PR dry-run overrides it so a throwaway measurement
         # provisions its own dataset and can never reuse — or delete — a production one.
         self._dataset_namer = dataset_namer
+        # Runs still going at the poll ceiling, by (team, function_id), so the retry pass polls
+        # the same run instead of triggering a second one that would race it.
+        self._pending: dict[tuple[str, str], tuple[str, str, datetime]] = {}
 
     def _ensure_dataset(self, fn: FunctionSpec, team: str, window: MeasurementWindow) -> str:
         name = self._dataset_namer(team, fn.function_id)
@@ -134,6 +138,7 @@ class OsoAdapter:
         fetched_at: datetime,
         transform_error: str | None = None,
         stale_load: str | None = None,
+        resumable: bool = False,
     ) -> Reading:
         run_ref = OsoRunRef(
             run_id=run.run_id if run else "none",
@@ -163,6 +168,8 @@ class OsoAdapter:
             source_metadata["transform_error"] = transform_error
         if stale_load is not None:
             source_metadata["stale_load"] = stale_load
+        if resumable:
+            source_metadata["resumable"] = run_ref.run_id
         return Reading(
             team=team,
             function_id=fn.function_id,
@@ -211,14 +218,40 @@ class OsoAdapter:
     def fetch(self, fn: FunctionSpec, team: str, window: MeasurementWindow) -> Reading:
         fetched_at = datetime.now(timezone.utc)
         fingerprint = config_fingerprint(fn, window)
-        dataset_id = self._ensure_dataset(fn, team, window)
-        # Taken here, not with fetched_at: provisioning can take a while, and the stale-load
-        # check should measure from the trigger itself.
-        triggered_at = datetime.now(timezone.utc)
-        run_id = self._client.trigger_run(dataset_id)
+        pending = self._pending.get((team, fn.function_id))
+        if pending is not None:
+            dataset_id, run_id, triggered_at = pending
+        else:
+            dataset_id = self._ensure_dataset(fn, team, window)
+            # Taken here, not with fetched_at: provisioning can take a while, and the stale-load
+            # check should measure from the trigger itself.
+            triggered_at = datetime.now(timezone.utc)
+            run_id = self._client.trigger_run(dataset_id)
         run = self._poll(dataset_id, run_id)
-        if run is None or run.status != "SUCCESS":
+        key = (team, fn.function_id)
+        if run is None or run.status not in _TERMINAL:
+            self._pending[key] = (dataset_id, run_id, triggered_at)
+            return self._reading(
+                fn, team, window, None, run, [], fingerprint, fetched_at, resumable=True
+            )
+        self._pending.pop(key, None)
+        if run.status != "SUCCESS":
             return self._reading(fn, team, window, None, run, [], fingerprint, fetched_at)
+        return self._read_success(
+            fn, team, window, dataset_id, run, triggered_at, fingerprint, fetched_at
+        )
+
+    def _read_success(
+        self,
+        fn: FunctionSpec,
+        team: str,
+        window: MeasurementWindow,
+        dataset_id: str,
+        run: RunInfo,
+        triggered_at: datetime,
+        fingerprint: dict,
+        fetched_at: datetime,
+    ) -> Reading:
         full = self._client.table_full_name(dataset_id)
         rows = self._read_rows(full)
         # A freshly-materialized table can lag the run's SUCCESS by seconds-to-minutes

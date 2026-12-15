@@ -236,9 +236,9 @@ def retryable(reading: Reading) -> bool:
     An OSO ingestion run that ended FAILED or CANCELED, or a fetch that raised. These are the
     platform's failures, and they are worth asking again: on 2026-10-09 three of 46 runs failed
     within the same five seconds on an OPA 502 inside OSO's Trino, and every one succeeded when
-    re-run. A run still going at the poll ceiling is NOT retried -- a second run would race the
-    first. Nor is a warehouse read that returned the wrong shape, or a source that answered
-    with no value: asking again gets the same answer.
+    re-run. A run still going at the poll ceiling is retried by RESUMING it: the adapter keeps
+    polling the same run id and never triggers a second one, which would race the first. Nor is a warehouse read that returned the wrong shape, or a
+    source that answered with no value: asking again gets the same answer.
 
     A run that loaded a stale pending package IS retried: it consumed that package, so the next
     run on the dataset fetches fresh.
@@ -247,6 +247,7 @@ def retryable(reading: Reading) -> bool:
     return (
         "fetch_error" in meta
         or "stale_load" in meta
+        or "resumable" in meta
         or meta.get("run_status") in ("FAILED", "CANCELED")
     )
 
