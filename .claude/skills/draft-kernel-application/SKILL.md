@@ -51,8 +51,8 @@ teams before anyone writes a word:
 2. **The metrics are already modelled.** `$BASE/registry/drafts/<team>.yaml` holds proposed
    metrics, sources and thresholds for exactly this function. Field **3.2** of the form — what
    the team will be measured on — normally the hardest field, has a starting point.
-3. **There may already be readings.** `$BASE/data/observations.csv` carries real measured history
-   for some draft metrics. An application that says "here is the number, measured nightly for
+3. **There may already be readings.** `$BASE/data/observations.csv` (an archive, frozen
+   2026-12-15) carries real measured history for some draft metrics. An application that says "here is the number, measured nightly for
    the last N months" is in a different category from one that promises to measure something.
 
 ## The worked example — read it before drafting
@@ -148,8 +148,8 @@ differently:
 
 A draft can outlive the activity it modelled. Before drafting, check the work is happening now:
 recent commits or releases for a GitHub-backed function, a live response for a service. If the
-metric has readings, filter `$BASE/data/observations.csv` on the team and metric and quote the
-newest `observed_at` and value. **Do not put a team forward on the strength of a manifest alone.**
+metric has readings, filter `$BASE/data/observations.csv` (frozen 2026-12-15) on the team and metric and
+quote the newest value WITH its date; for a current number, run the source or read the public mart. **Do not put a team forward on the strength of a manifest alone.**
 
 Then find the real maintainer. Most drafts carry `maintainers: ["@TODO-github-handle"]`, which
 means nobody has confirmed a counterparty. Where real handles appear, someone has. Say plainly

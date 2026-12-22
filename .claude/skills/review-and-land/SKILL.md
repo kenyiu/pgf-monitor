@@ -45,20 +45,21 @@ Prerequisites:
    Without `--dev-auto-approve` the command **prompts for each recommendation and blocks**; run
    non-interactively (an agent, a pipe, CI) it dies on `EOFError`. That is the flag's only correct
    use — a learning run. Never use it on a real review.
-   Live (asks the user for the org UUID if unknown; filecoin = 35c17c26-4aa8-47ba-ba75-be8fe1e3718c):
+   Live — reads the day's published reading from Artio, fetches nothing itself:
    ```bash
    export $(grep -v '^#' .env | xargs)   # OSO_API_KEY; never echo it
-   uv run fpm review <team> --live --live-oso --oso-org <uuid> --store .fpm_store
+   uv run fpm review <team> --live --live-oso --store .fpm_store
    ```
    Present each recommendation to the user for adjudication (approve/revise/reject/defer)
    — do not auto-approve on their behalf.
 
 3. **Interpret outcomes**: `pass` fine · `fail` = SLA breach, check observed vs threshold
    and whether the source itself moved · `indeterminate` = the source produced no
-   defensible number (look at `source_metadata` for `transform_error` / fetch errors;
+   defensible number (look at `source_metadata` for `fetch_error` / `note`;
    this is a data problem, not automatically a team problem).
 
-4. **Land** (writes warehouse tables; confirm with the user before running):
+4. **Land** (writes warehouse tables; confirm with the user before running; filecoin's org UUID is
+   35c17c26-4aa8-47ba-ba75-be8fe1e3718c):
    ```bash
    uv run fpm land --store .fpm_store --oso-org <uuid>
    ```
@@ -94,19 +95,13 @@ So before writing any recovery:
    Agreement to a few decimal places is the pass; anything else means it is a different quantity.
 3. **Assert it in the strategy where you can**, so it cannot silently drift later. The Filecoin Pay
    recovery refuses to write unless the settlement events sum to the running total the nightly reads.
-4. **Derive targets from the registry**, not a second table in `scripts/observations.py`. A
-   hardcoded copy is how the metric name drifted out of joining range in the first place.
+4. **Take the triple from the registry**, never from memory. A hardcoded copy is how the metric name drifted out of joining range in the first place.
 
-**Mind the two grains, which differ by one field.** `row_key` dedupes on `(observed_at, team,
-function_id, metric, METHOD)`; the mart and both dashboards join on the same four WITHOUT method.
-So a `backfill:` row does not replace a `nightly` row for the same day — it lands beside it and
-draws a second point. Skip any day already recorded under ANY method.
-
-Recoveries live in `scripts/observations.py` as named strategies and belong in `TARGETED_ONLY`:
-they write hundreds to thousands of rows and must be asked for, never fire as a side effect of a
-bare `backfill`. Afterwards, verify against the registry that every new key joins a commitment and
-that no day gained a duplicate at the render grain. `docs/metric-history.md` records which metrics
-have a recoverable past, which do not, and why — update it rather than rediscovering it.
+Write it with `scripts/corrections.py backfill` (prints the row; `--yes` appends it, so confirm with the
+user first). It is ignored where the day already has a value, so it can fill a gap but never displace a
+reading. A wrong reading is `void`, not a backfill. The bulk recovery strategies the nightly used are at
+commit `84f6a8f` in `scripts/observations.py`. `docs/metric-history.md` records which metrics have a
+recoverable past, which do not, and why — update it rather than rediscovering it.
 
 ## PR review (manifest changes)
 
@@ -114,5 +109,5 @@ Static gate output → goalpost report (`MATERIAL`/`loosened` lines need committ
 → if sound, the committee applies the `dry-run-ok` label for the live pre-merge fetch →
 CODEOWNERS approval. A material or loosened goalpost does NOT fail the gate — it is reported and
 the job exits 0, because that call belongs to the committee. Red means schema, kernel slot,
-config translation, transform SQL or allowlist. New allowlist hosts must land in an EARLIER PR
+transform SQL or allowlist. New allowlist hosts must land in an EARLIER PR
 than the metric that uses them: both gates read the allowlist from the base branch.

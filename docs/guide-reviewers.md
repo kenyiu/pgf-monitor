@@ -6,7 +6,7 @@ runs offline.
 
 ## The pipeline in one line
 
-manifest (repo) → fetch via OSO ingestion → SLA evaluation → manipulation detectors →
+manifest (repo) → hourly collection on Artio → one published reading a day → SLA evaluation → manipulation detectors →
 bounded model recommendation → **human adjudication** → verdicts landed to the warehouse.
 
 The repo is the trust anchor: every measurement period pins the manifest's git SHA, so
@@ -28,12 +28,13 @@ Offline (fixture-backed team — the demo path, no network or credentials):
 uv run fpm review chainsafe --manifest tests/fixtures/chainsafe.yaml --store /tmp/fpm_demo_store --dev-auto-approve
 ```
 
-Live (real fetches through OSO, real model recommendation, interactive adjudication):
+Live (today's published readings, real model recommendation, interactive adjudication). `--live-oso`
+fetches nothing itself: you adjudicate the number the public page shows. `--as-of DATE` reviews an
+earlier day:
 
 ```bash
 export OSO_API_KEY=...   # org-scoped key
-uv run fpm review chainsafe --live --live-oso \
-    --oso-org 35c17c26-4aa8-47ba-ba75-be8fe1e3718c --store .fpm_store
+uv run fpm review chainsafe --live --live-oso --store .fpm_store
 ```
 
 Each function prints `outcome → recommendation → adjudicated verdict`. You are the
@@ -74,11 +75,12 @@ ORDER BY team, function_id;
    A goalpost move never *fails* the job: material changes are reported and the gate still
    exits 0, because withdrawing or loosening a commitment is a governance decision for the
    committee, not a rule violation for CI to block. The gate goes red only on things no
-   committee vote can make safe — schema errors, a kernel slot that doesn't match, a source
-   whose config won't translate, transform SQL outside the single-SELECT guard, or a host that
+   committee vote can make safe — schema errors, a kernel slot that doesn't match, transform SQL outside the single-SELECT guard, or a host that
    isn't on the allowlist.
 2. If the entry looks right, apply the **`dry-run-ok` label**: the live dry-run
-   provisions the source in OSO, fetches once, posts the observed value, and cleans up.
+   fetches the measurement code released in Artio (`pgf_monitor_readings`), runs it once on the CI runner and posts the
+   observed value. It creates nothing on Artio. If the entry declares an `auth.secret_ref`, the
+   label also sends that token to the declared host, so check the host first.
    A FAILED run blocks merge — this is what catches "works on my machine" sources.
 3. Host additions to `registry/_allowlist.txt` must land in an **earlier** PR than the
    manifest that uses them. Both `validate.yml` and `dry-run.yml` read the allowlist from the
@@ -88,100 +90,37 @@ ORDER BY team, function_id;
    egress), then the metric PR.
 4. CODEOWNERS enforces that the team's own maintainers sign off on their file.
 
-## 4b. Keep the time series accruing
+## 4b. The time series
 
-Verdicts are snapshots; the dashboard's per-function history comes from two append-only
-tables that the dashboard joins at render time: `data/observations.csv` (what was
-measured — `filecoin.filpgf_sla_observations`) and `data/thresholds.csv` (the bar as it
-stood that day — `filecoin.filpgf_sla_thresholds`). Neither stores an outcome; the join
-key is `(observed_at, team, function_id, metric)`, and pass/fail/unscored/indeterminate
-is derived at render. That means correcting a threshold fixes history — old readings get
-re-judged against the corrected bar instead of staying wrong forever. The thresholds
-series starts 2026-08-16 with no backfill, so anything measured before that date renders
-`unscored`: we decline to assert today's threshold over readings we didn't have a bar
-for at the time.
+Artio polls every adopted metric hourly, keeps one reading a day, joins it to the bar as it stood
+that day, and rebuilds the public mart daily. The hourly and daily models live in the Artio dataset
+`filecoin.pgf_monitor` and are edited there; this repo holds the registry.
 
-**This is automatic now.** `.github/workflows/observe.yml` runs nightly at 06:17 UTC, measures
-every adopted metric, and commits the readings to both `data/observations.csv` and
-`data/thresholds.csv`. It runs `fpm observe` — the deterministic half of the pipeline, fetch and
-evaluate only. No model, no adjudication: a verdict stays a human act, and nothing unattended
-ever writes one. A red run in the Actions tab means the readings did not land that night; re-run
-it by hand from the same tab (`Run workflow`), optionally with an `as_of` date to fill a specific
-gap.
+| You merge | What happens |
+|---|---|
+| a new metric, host or secret | not measured until the Artio maintainers create or update its model |
+| a changed threshold or query | nothing else to do; the models read `registry/` from main every hour |
+| a new warehouse table in a query | the Artio maintainers update its model |
+| a removed metric | polling writes nothing more for it; its table and history are kept |
 
-To take a reading yourself — after a review, or to check a source before merging:
+The daily reading is the good one nearest 05:23 UTC, the time the old nightly ran, and it is **what
+an SLA is judged on**.
+
+**Correcting the record.** Append a correction; never edit a table or a CSV. The next hourly run
+applies it and the mart follows on its next daily rebuild:
 
 ```bash
-uv run fpm observe                                   # every adopted manifest, today
-uv run fpm observe chainsafe --dry-run               # one team, write nothing
-uv run fpm observe --live-oso --oso-org <org-uuid>   # fetch for real (needs OSO_API_KEY)
+uv run python -m scripts.corrections void --date 2026-12-20 --team T --function-id F --metric M \
+    --author your-github-login --reason "source served a stale page"     # add --yes to write
+uv run python -m scripts.corrections backfill ... --value V --source api.github.com
+uv run python -m scripts.corrections withdraw --from 2026-12-01 ...      # the bar, over a date range
+uv run python -m scripts.corrections set --from 2026-12-01 --op '<=' --value 50 --source signed-appendix ...
 ```
 
-`fpm observe` is idempotent per day: re-running it replaces that day's rows rather than
-appending duplicates, so a re-run after fixing a source leaves the good reading in place.
+Pass/fail is derived at render, so a corrected bar re-judges past readings instead of leaving them
+scored against a number nobody agreed to. The tables are public: no agreement text in `--reason`.
 
-After landing verdicts, re-publish the tables and the notebook so the dashboard sees the
-new rows. The order matters and must not be inverted:
-
-1. `scripts/observations.py upload-thresholds --oso-org <org-uuid>` — creates/refreshes
-   `filpgf_sla_thresholds`.
-2. Publish the notebook — safe to do against the OLD (wider) observations table, because
-   the new query names only columns that exist in both the old and narrowed schemas.
-3. `scripts/observations.py upload --oso-org <org-uuid>` — republishes
-   `filpgf_sla_observations`, narrowed to the columns the notebook's committed query
-   expects.
-
-Inverting this order produces a window where the dashboard's `obs_data` cell hits its bare
-`except Exception` fallback (which has no `observations` entry), so every chart and uptime
-strip silently disappears: thresholds must exist, and the notebook must already be
-querying the narrowed shape, before the narrowed observations table replaces the old one.
-
-```bash
-uv run python scripts/observations.py upload-thresholds --oso-org <org-uuid>
-# publish the notebook here
-uv run python scripts/observations.py upload --oso-org <org-uuid>
-```
-
-`scripts/observations.py backfill` reconstructs history where a source's own data
-carries it (DefiLlama daily TVL, Blockscout daily indexing charts, GitHub
-release/commit event history, snapshot-archive listings, status-page incidents) —
-every backfilled row is labeled with its method. `data/observations.csv` and
-`data/thresholds.csv` are the git-tracked records; never hand-edit either.
-
-## 5. Automate the reporting loop
-
-The cadence loop is: review → append observations → dashboard reads the tables. Landing
-verdicts is a separate, human step (§2) and deliberately not part of the loop.
-
-**The canonical full run is one command** — `scripts/run_full_review.sh`. It reviews every
-registry team and appends + uploads the observations and thresholds series, in a fixed team
-order with fixed flags, so an agent can run it identically every time. **It lands no
-verdicts**: it passes `--dev-auto-approve`, and `fpm land` refuses a batch approved that way.
-
-```bash
-export OSO_API_KEY=<org-scoped key>
-scripts/run_full_review.sh                       # all defaults: fake synth, today's date, .fpm_store
-scripts/run_full_review.sh --synth live          # real SDK advisory narratives (adds model variance)
-scripts/run_full_review.sh --oso-org <uuid> --store /tmp/run --as-of 2026-07-16
-```
-
-What is and isn't deterministic:
-- **Deterministic** — the *invocation*: same teams, same order, same flags every run.
-- **Not deterministic (by design)** — the *results*: live readings change run-to-run; GitHub's
-  60/hr unauth rate limit makes some GitHub-sourced functions read `indeterminate`
-  non-deterministically (durable fix: a committee token via a source `auth.secret_ref`);
-  `--synth live` narratives are model-generated.
-- **No human in the loop, and therefore nothing landed** — the wrapper passes
-  `--dev-auto-approve`, so every recommendation in the store is stamped `approver="dev-auto"`.
-  That refreshes measurement (observations, thresholds), which carries no judgment. It is
-  **not** a funding decision, and `fpm land` now raises `UnadjudicatedVerdictError` on such a
-  batch rather than publishing it. To land verdicts, review teams individually (§2) and
-  adjudicate each call.
-- **A partial run exits non-zero** — if any team's review failed, the uploaded series is
-  missing that team, so the script fails rather than reporting a clean run.
-
-The production target (recorded decision) is a `ScheduledIngestionSink` where OSO pulls
-verdict JSON on its own schedule, replacing the push in step 3.
+## 5. The dashboard
 
 ```bash
 scripts/demo_reviewer_flow.sh          # offline end-to-end demo of this whole guide
@@ -221,7 +160,7 @@ source:
       )
 ```
 
-**Why this is committee-only.** The provisioning host's `OSO_API_KEY` is org-scoped: it can read
+**Why this is committee-only.** The dry run's `OSO_API_KEY` is org-scoped: it can read
 `filpgf_private.*` and `funding_model_static.applicant_identity`. Unrestricted warehouse SQL in a
 community PR could therefore lift applicant identity into a PUBLIC observation value — the same
 objection that ruled out the Python-UDM escape hatch. So the guard mirrors the `raw` binding: one
@@ -239,10 +178,11 @@ Two rules when allowlisting a table:
 Worth saying out loud when you adopt one: the reading is now **ours, not the team's**. It depends
 on OSO's own ingestion cron rather than an endpoint the recipient controls, so a gap in our
 pipeline looks like a gap in their metric and needs the same treatment as the 2026-08-22/23
-outage. Prove it end to end before merging:
+outage. The `dry-run-ok` label proves it end to end before merging; to do the same from a checkout
+(needs `OSO_API_KEY`):
 
 ```bash
-uv run python scripts/live_oso_sql_smoke.py     # needs OSO_API_KEY; also asserts a private table is refused
+uv run python -m scripts.dry_run_pr registry/<team>.yaml     # every function in the file; add --base to narrow
 ```
 
 ## Trust properties worth knowing

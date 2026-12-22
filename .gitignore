@@ -40,6 +40,5 @@ __marimo__/
 .envrc
 .direnv/
 
-# Guard captures: diagnostic evidence for a refused reading, not a published fact.
-# Rides out of CI as a workflow artifact instead (see .github/workflows/observe.yml).
+# Old local captures of refused readings: diagnostic material, never published.
 evidence/

@@ -1,8 +1,9 @@
 # filecoin-pgf-monitor — agent guide
 
 Monitoring system for Filecoin ProPGF kernel funding. Teams commit (function, SLA,
-source) manifests under `registry/`; the pipeline independently fetches, evaluates,
-and lands verdicts. Full picture: `README.md`. Role-specific playbooks:
+source) manifests under `registry/`. This repo is the GOVERNANCE layer: it decides what is measured
+and against which bar. Collection, history, the public page and their
+model code live on Artio. A human reviews and lands verdicts from here. Full picture: `README.md`. Role-specific playbooks:
 `docs/guide-projects.md` (teams) and `docs/guide-reviewers.md` (committee).
 
 ## Commands
@@ -13,14 +14,14 @@ uv run pytest -q                          # full offline suite; MUST be green be
 uv run python scripts/validate_draft.py --all          # drafts: schema+kernel+SQL+allowlist
 uv run python -m scripts.validate_pr registry/<team>.yaml   # the PR gate, locally
 uv run python scripts/promote_draft.py registry/drafts/<team>.yaml --add-allowlist
-uv run fpm review <team> [--store DIR] [--dev-auto-approve] [--live --live-oso --oso-org UUID]
-uv run fpm observe [teams...] [--as-of DATE] [--dry-run] [--workers N] [--live-oso --oso-org UUID]  # readings only -> data/observations.csv; N metrics at once (default 5), failed fetches retried twice at the end
+uv run fpm review <team> [--store DIR] [--dev-auto-approve] [--live --live-oso] [--as-of DATE]  # judges the PUBLISHED reading; fetches nothing
+uv run python -m scripts.dry_run_pr registry/<team>.yaml [--base OLD]   # run the Artio template here, live, writing nothing
 uv run fpm report <team> --link URL [--intent "..."] [--out FILE]   # draft an entry from a URL
 uv run fpm land --store DIR --oso-org UUID [--public-name N --private-name N]
 uv run fpm contract <team> [--facts FILE] [--out FILE]   # render a grant contract from manifest + contracts/<team>.facts.yaml
-uv run python scripts/observations.py void --date D --team T --function-id F --metric M --note "..."  # null a reading that is WRONG, not missing
+uv run python -m scripts.corrections {void,backfill,withdraw,set} ...    # prints the row; --yes appends it to Artio
 uv run python -m scripts.exports write                  # regenerate data/kernel_{functions,metrics}.csv from registry/
-uv run python -m scripts.exports upload --oso-org UUID  # regenerate, then republish both public static models
+uv run python -m scripts.deploy_udms --oso-org UUID --dry-run   # what a deploy would change; CI does the real one
 scripts/demo_project_flow.sh / scripts/demo_reviewer_flow.sh        # offline end-to-end demos
 ```
 
@@ -57,16 +58,13 @@ the community use): `query-gtm-pipeline` (sales pipeline: `gtm_pipeline_by_stage
   `funding_model_static.applicant_identity`, so an unguarded warehouse read could put applicant
   identity into a PUBLIC observation. Additions follow the host rule (earlier PR, base branch),
   and prefer tables whose upstream is public so an outsider can still re-derive the number.
-  `scripts/live_oso_sql_smoke.py` proves both halves live. **Freshness is an ORDERING
-  property**: an oso-sql metric is only as fresh as the ingestion feeding it, so the
-  `fdp_raw` loaders run 23:40 UTC (after FDP's ~18:08 publish) and `observe` 05:23 UTC.
+  **Freshness is an ORDERING property**: an oso-sql metric is only as fresh as the ingestion
+  feeding it, so the `fdp_raw` loaders run 23:40 UTC (after FDP's ~18:08 publish) and the published
+  reading is the 05:23 UTC one.
   `fdp_raw` replaced the `data_portal` ingest on 2026-10-28 when FDP PR #323 renamed its exports;
   `filecoin.data_portal.*` is FROZEN at 2026-10-25 and unscheduled, so never allowlist it.
-  Until 2026-09-10 the ingest ran at 06:00 UTC -- 37 min AFTER observe -- and the reading was
-  silently three days stale. Statements carry a staleness floor (`date > :now - INTERVAL '4'
-  DAY`) so a broken order reads `indeterminate`, not a frozen number. History is rebuilt with
-  `observations.py backfill --only warehouse`, which replays each metric's OWN statement per
-  day (TARGETED_ONLY; it is not in the default rotation).
+  Statements carry a staleness floor (`date > :now - INTERVAL '4'
+  DAY`) so a broken order reads `indeterminate`, not a frozen number.
 - New source hosts require a `registry/_allowlist.txt` addition, and it must land in an EARLIER PR
   than the manifest that uses it -- not the same one. `validate.yml` and `dry-run.yml` both read the
   allowlist from the BASE branch, never the PR head, so a host added in the same PR is not yet
@@ -102,11 +100,11 @@ the community use): `query-gtm-pipeline` (sales pipeline: `gtm_pipeline_by_stage
   honest denominator) — both public-read, and it is built by UDMs in
   `insights-private/projects/filecoin/models/` and deployed with that repo's
   `scripts/deploy_models.py`; every model runs `@daily`, so a registry change reaches the mart
-  within a day. This repo owns only the LANDING tables it feeds:
-  `filpgf_kernel_functions` (the kernel inventory, including functions nothing measures) and
-  `filpgf_kernel_metrics` (one row per SLA entry with its join keys: `kernel_id`, `grant_ref`,
+  within a day. This repo derives two structural CSVs that Artio reads from main every hour:
+  `data/kernel_functions.csv` (the kernel inventory, including functions nothing measures) and
+  `data/kernel_metrics.csv` (one row per SLA entry with its join keys: `kernel_id`, `grant_ref`,
   `oso_project_slug`, `team`, `state`, plus `karma_project_id` / `karma_project_slug` resolved from
-  `grant_ref` via `_grants.yaml`), beside the two series below. Both are DERIVED from
+  `grant_ref` via `_grants.yaml`). Both are DERIVED from
   `registry/` by
   `fpm.exports` — regenerate with `scripts/exports.py write`, never hand-edit
   `data/kernel_functions.csv` or `data/kernel_metrics.csv`; `tests/test_exports.py` fails when the
@@ -115,99 +113,63 @@ the community use): `query-gtm-pipeline` (sales pipeline: `gtm_pipeline_by_stage
   because these two tables are a metric inventory and a funding column would invite joins that
   judge a team's readings against what it was paid. `grant_ref` is the join key for anyone who
   wants that; Karma issues it publicly.
-- `data/observations.csv` (values) and `data/thresholds.csv` (the bar as it stood that day) are
-  the system of record for the time series — OSO's `filpgf_sla_observations` and
-  `filpgf_sla_thresholds` are full-table republishes of them. Never hand-edit either, and never
-  write them except through `fpm.observations` / `fpm.thresholds`, which normalize the date and
-  dedupe the day. Compliance is NOT stored: the dashboard joins the two on
-  (observed_at, team, function_id, metric) and derives pass/fail/unscored/indeterminate at render,
-  so a corrected threshold fixes history instead of leaving it judged against a superseded bar.
-  **Two grains, differing by one field:** `row_key` dedupes on (observed_at, team, function_id,
-  metric, METHOD); the mart and both dashboards join on the same four WITHOUT method. So a
-  `backfill:` row lands BESIDE a `nightly` one for the same day and draws a second point -- skip any
-  day already recorded under any method. And a backfill is only real if it REPRODUCES THE VALUE THE
-  NIGHTLY READS TODAY: `avg_days_between_releases` carried 377 recovered rows for a year that
-  reached neither mart nor dashboard, because the strategy computed the gap since the previous
-  release while the registry commits to a rolling average. Nothing failed; the page just showed
-  30 days instead of 400. `docs/metric-history.md` records what is recoverable and what is not.
-- **An age metric cannot outrun wall time, and `fpm.guards` enforces it at write time.** A
-  `derive: age_*` reading that grew by more than the elapsed days (plus 1.0d — a reading carries
-  a DATE but is taken at an INSTANT, so two readings one date apart can be two days apart in real
-  time; 0.5 assumed both landed in the same cron slot and refused a correct off-slot reading)
-  is nulled, noted and marked `indeterminate` rather than published — a fall is always fine, that
-  is the clock resetting. Born from `pipeline_success_age_days`, which four times claimed FDP's
-  pipeline was weeks stale while it ran nightly; the cause is upstream of this repo and was never
-  root-caused. `tests/test_observations_age_invariant.py` re-checks the invariant over the whole
-  committed series on every PR, because `scripts/observations.py backfill` writes via
-  `fpm.observations` directly and never passes through the guard. That re-check keys its series
-  on (team, function_id, metric, METHOD), so it compares backfill against backfill and nightly
-  against nightly and NEVER compares a backfilled row with the nightly rows either side of it --
-  check those two neighbours by hand when inserting an age row between existing days. When the guard fires it first
-  writes the rows AND the `oso_run_ref` to `evidence/refused-readings/` (gitignored; uploaded as an
-  `observe.yml` workflow artifact, 90d) — that run reference is the only way to ask OSO what its
-  ingestion did that night, and the ingestion table is overwritten on the next run. Do NOT put
-  captures under `data/`: that is the published record, this is diagnostic material.
-- Nothing unattended may write a verdict, and this is now ENFORCED, not just stated:
-  `fpm.land.assert_adjudicated` refuses any batch carrying `approver="dev-auto"` (what
-  `fpm review --dev-auto-approve` stamps), whole and before publishing anything.
-  `.github/workflows/observe.yml` runs `fpm observe` (fetch + evaluate, no model);
-  `scripts/run_full_review.sh` refreshes the observation/threshold series and lands NOTHING;
-  adjudication stays `fpm review` with a human.
+- **The hourly and daily models live in the Artio dataset `filecoin.pgf_monitor` and are edited
+  there.** This repo holds the registry, not their code. The hourly models run on cron `0 * * * *`,
+  one `pgf_m__<team>__<function_id>` model per registry function, and read `registry/` from main every
+  hour, so a changed query or threshold needs nothing else. A NEW function, a new host or a new secret
+  needs its Artio model created or updated by the Artio maintainers before it is measured. Rules for
+  them:
+  - Hourly rows CANNOT be refetched. Release a change to an incremental model `forwardsOnly`, add new
+    columns last, and never delete a `pgf_m__*` model or `pgf_monitor_readings` (it holds the rows
+    before 2026-12-15 17:00 UTC), even for a retired metric.
+  - A new per-function model must also be added to `pgf_monitor_readings_all`, which the daily series
+    is built from. Keep every retired model in that union.
+  - Model names: lower case, each character outside `a-z0-9` becomes `_`. A name over 63 characters is
+    cut to 56 and gets `_` plus the first 6 hex characters of sha256(`<team>/<function_id>`). Renaming a
+    `team` or `function_id` starts a new table and orphans the history.
+  - `pgf_monitor_readings` is the template the per-function models are copies of, and the PR dry run
+    executes its released code. Change it together with them.
+- **The published reading is the good hourly one nearest 05:23 UTC, method `oso-hourly`, and that is
+  what an SLA is scored on** (Carl, 2026-12-21, until the signed wording is checked against a whole-day
+  basis). Compliance is NOT stored: it is derived at render from the reading and
+  that day's bar, so a corrected threshold fixes history.
+- **Correct the record by appending, with `scripts/corrections.py`.** `void` nulls a WRONG reading;
+  `backfill` fills a MISSING day and is ignored where a value exists; `withdraw`/`set` change the bar
+  over a date range. A backfill is only real if it REPRODUCES THE VALUE THE DAILY READING TAKES TODAY
+  (`docs/metric-history.md`). `data/observations.csv` and `data/thresholds.csv` are a FROZEN archive to
+  2026-12-15: never edit them, and never quote them as current.
+- **An age metric cannot outrun wall time.** The daily model nulls a `derive: age_*` reading that grew by
+  more than the elapsed days plus 1.0 (a fall is fine, that is the clock resetting). It still judges a
+  backfilled row, so check both neighbors before writing one.
+- Nothing unattended may write a verdict, and this is ENFORCED: `fpm.land.assert_adjudicated` refuses
+  any batch carrying `approver="dev-auto"` (what `fpm review --dev-auto-approve` stamps), whole and
+  before publishing anything.
 - Tests are offline-deterministic; anything live goes in `scripts/live_*_smoke.py`
   (quarantined, never imported by tests).
 
 ## Authoring gotchas (cost real debugging time — believe them)
 
-- dlt auto-parses ISO strings to tz-aware timestamps → in transforms use the column
-  directly and compare against `:now_tz` (NOT `from_iso8601_timestamp`, NOT `:now`).
+- In a transform, `raw` columns arrive already typed: an ISO timestamp is tz-aware, so compare it
+  against `:now_tz` (NOT `from_iso8601_timestamp`, NOT `:now`).
 - Unix-epoch integer columns pair with the naive binds (`:now` + `from_unixtime`).
-- Nested JSON arrays land in unreachable child tables; nested objects flatten to
-  `parent__field` columns. Never set `max_table_nesting: 0` with nested arrays.
+- Nested objects flatten to `parent__field` columns; nested arrays are not reachable from `raw`.
 - Trino integer division truncates — CAST to DOUBLE.
-- dlt AUTO-DETECTS a paginator when the config omits one, and GitHub sends Link headers, so a
-  `commits?per_page=30` fetch walks the whole history and 403s the unauthenticated 60 req/hour
-  budget for every later GitHub metric. `build_ingestion_config` now always sends
-  `endpoint.paginator`; never drop it. A `403 rate limit exceeded` on a metric that passes in
-  isolation is this, and the real dlt error is in the run log's `extra.error`, NOT `event`
-  (which only ever says "Data ingestion failed").
-- An OSO run that fails at dlt's `step=load` leaves its package PENDING, and the next run on that
-  dataset loads it and drops its own fetch -- reporting SUCCESS over a night-old number. The
-  adapter refuses rows whose `_dlt_load_id` predates the trigger by over an hour (`stale_load`
-  note, retried). Lags and ages are measured from that load time, not from when we read the rows,
-  since a retry may load its first attempt's minutes-old package. To flush a dataset by hand,
-  trigger runs until the raw table's load id is fresh.
-- `source.auth.secret_ref` names a secret in the OSO org's **Default environment**, and the config
-  sends `{"$type": "secret", "env": NAME}` -- never the value. Since 2026-12 OSO REFUSES an inline
-  value on create ("Inline secret markers are not accepted when creating"); found 2026-12-14 when
-  rotating the Beryx token. OSO resolves the name at run time and refuses an attach whose name is
-  missing ("Secret not found: NAME"), so no host that provisions (laptop, nightly runner, PR
-  gate) needs the plaintext. The environment holds `GH_API_TOKEN` and `BERYX_API_TOKEN`; a new
-  `secret_ref` needs `addSecret` there first. The repo still holds only the name.
-- **Rotating a token = `updateSecretValue` on that environment secret. Nothing else.** The
-  exception is a dataset attached BEFORE 2026-12: it holds its token as a lifted value
-  (`{"name": "client.auth.token", "$type": "secret"}`), which the environment secret does not
-  reach, and its config shape looks identical, so it 401s silently. `fpm observe <team>
-  --reprovision` rebuilds it onto the reference. On 2026-12-14 the seven GitHub-authed datasets
-  outside zondax were still on the old marker. The Beryx token is a JWT that expires about every
-  two months (current one 2027-02-12).
-- A REST ingestion config could NOT reference an OSO environment secret until 2026-12 — tested
-  and rejected in four syntaxes (`{$type:secret,name}`, `secretName`, `{{ secrets.X }}`,
-  `{$secret}`); `{"$type":"secret","env":NAME}` is the one that now works (above). The **Python
-  UDM** route (`context.secret("NAME")` with
-  `secrets=[...] + environment_name=...`) also works, verified live: core_limit 5000. That path is the
-  documented ESCAPE HATCH, deliberately not adopted — arbitrary Python discards the structural
-  exfiltration guard (single SELECT, single scalar, one bound `raw` table) that makes accepting
-  community-PR sources safe, and UDM code deploys over the API, outside CODEOWNERS and the
-  static gate. If it is ever adopted, the UDM source must live in this repo and deploy from CI,
-  or `registry/<team>.yaml` stops being the complete answer to how a metric is computed.
-  **Adopted ONCE, on those terms (2026-09-23), for ProbeLab's miner-power chart**, which exists
-  only as JSON embedded in an htmx HTML fragment (`api.probelab.io` wants an X-API-Key). The UDM
-  (`udms/probelab/miner_power_by_agent.py`) only PARSES: it lands the chart's rows unchanged in
-  the public table `filecoin.probelab.miner_power_by_agent`, and the metric itself is allowlisted
-  `oso-sql` over that table, so the arithmetic still lives in `registry/`.
-  `.github/workflows/deploy-udms.yml` deploys `udms/**` on merge to main via
-  `scripts/deploy_udms.py`; never edit the model on the platform, the next deploy overwrites it.
-  A second UDM needs the same shape (parse-only, public upstream, public table) or a new decision.
+- `source.auth.secret_ref` names a secret in the OSO org's **Default environment**; the function's Artio model
+  declares that name and reads it at run time. The environment holds `GH_API_TOKEN` and
+  `BERYX_API_TOKEN`; a new `secret_ref` needs `addSecret` there first AND the Artio
+  maintainers to declare it in the model and in `pgf_monitor_readings`, or both refuse it. The repo holds only the name.
+- **Rotating a token = `updateSecretValue` on that environment secret**, plus the GitHub Actions secret
+  of the same name, which the PR dry run uses. The Beryx token is a JWT that expires about every two
+  months (current one 2027-02-12).
+- **Python on the platform stays structurally guarded.** The hourly models only fetch the declared host,
+  bind one `raw` table and run one SELECT; the arithmetic lives in `registry/`, so
+  `registry/<team>.yaml` remains the complete answer to how a metric is computed. Arbitrary per-metric
+  Python would discard that guard. The one exception PARSES only: `udms/probelab/miner_power_by_agent.py`
+  lands ProbeLab's chart (JSON embedded in an htmx fragment) unchanged in a public table, and the
+  metric is allowlisted `oso-sql` over it. A second needs the same shape (parse-only, public upstream,
+  public table) or a new decision.
+- **Applying `dry-run-ok` sends the declared secret to the declared host** from the CI runner. Several
+  allowlisted hosts are run by funded teams, so check that a PR has not paired a token with the wrong one.
 - `fpm review` team name = `registry/<name>.yaml` filename stem.
 - Trino timestamp literals: `'YYYY-MM-DD HH:MM:SS'` (space, no T, no offset).
 - A manifest may omit `sla.threshold` entirely — that is "measured, not scored", and it is the
@@ -219,26 +181,17 @@ the community use): `query-gtm-pipeline` (sales pipeline: `gtm_pipeline_by_stage
 
 ## Layout
 
-`src/fpm/` pipeline (manifest, provision, adapters, evaluate, observe, observations, thresholds,
-detectors, synthesize, pipeline, store, land, report/, governance/, transform/, kernel, drafts) ·
-`tests/` mirrors it · `registry/` the trust anchor · `udms/` the Python UDMs CI deploys (see above) · `fixtures/` offline responses ·
-`dashboards/` (marimo, `uv sync --extra dashboards`): **ONE notebook**,
-`propgf-kernel-public.py` — the PUBLIC surface, hosted as `propgf-kernel-health-live` and built
-ONLY on the two `filecoin.filpgf_public.*` mart tables. Its public URL needs the `/view` suffix
+`src/fpm/` review and governance (manifest, adapters, measure, evaluate, detectors, synthesize, pipeline,
+store, land, report/, governance/, transform/, kernel, drafts, exports) ·
+`tests/` mirrors it · `registry/` the trust anchor · `udms/` the ProbeLab model CI deploys · `fixtures/` offline responses ·
+`dashboards/propgf-kernel-public.py`: the notebook the public page was built from. **Editing it changes
+nothing live**: since 2026-12-15 the page is rendered on Artio by `propgf_kernel_health_live`, which is
+edited in Artio. The public URL needs the `/view` suffix
 (`https://www.artio.so/filecoin/propgf-kernel-health-live/view`); the bare path 307s to `/login`.
 The web app moved from `www.oso.xyz` to `www.artio.so` on 2026-10-19 (the old host 301s);
 `api.oso.xyz` and `mcp.oso.xyz` did NOT move, so leave those URLs alone.
-Publishing is AUTOMATIC since 2026-09-20 — `published-page.yml` republishes on every push to the
-notebook and daily at 09:10 UTC (after the mart DAG reaches `filpgf_public` at 08:30), retrying at
-11:10 and 13:10 if the mart has not yet reached main's latest reading (it FAILS at 13:10; a page
-equal to a stale mart is not current — 2026-09-30), from a
-CHECKOUT of main so `hosted == main` holds by construction, then verifies both that the hash
-matches AND that the page's rendered `as of` date and row counts equal the mart's — a hash alone
-is blind to data staleness, which is how the page sat a day behind on 2026-09-20 with a green
-check. By hand: `uv run python scripts/publish_page.py`. The internal view
-(`propgf-kernel-health.py`) and the design reference (`propgf-kernel-mockup_v2.py`) were RETIRED on
-2026-09-14, both here and on the platform: the internal one had been published with
-`funding_model_static.*` values rendered into an anonymously-readable page. Anything reading
-private models must not be published · 
+Anything reading private models must not be published: a retired internal view once rendered
+`funding_model_static.*` values into an anonymously-readable page.
+
 `docs/` guides (`public-datasets.md` is the consumer-facing contract; the grant-commitments
 appendix + per-plan design docs are gitignored, local only).

@@ -1,6 +1,9 @@
-from datetime import datetime, timezone
+"""The PR dry run executes the template released in Artio; these run a stand-in for it offline."""
+
+import json
 
 import pytest
+import requests
 
 from fpm.manifest import (
     FunctionSpec,
@@ -10,12 +13,55 @@ from fpm.manifest import (
     TransformSpec,
     load_manifest,
 )
-from fpm.oso.client import FakeOsoClient
-from fpm.provision import dataset_name
+from fpm.oso.client import FakeWarehouseClient
+from scripts import dry_run_pr
 from scripts.dry_run_pr import changed_function_ids, dry_run
 
-AS_OF = datetime(2026, 7, 1, tzinfo=timezone.utc)
+pytestmark = pytest.mark.usefixtures("artio")
+FIXTURE = "tests/fixtures/chainsafe_oso.yaml"
 ALLOW = {"api.llama.fi", "api.drand.sh", "filfox.info"}
+
+TRANSFORM_YAML = """
+team: tteam
+functions:
+  - function_id: p95
+    sla: {metric: p95_latency_ms, cadence: daily, threshold: {op: "<=", value: 500}}
+    source: {adapter: oso, kind: http-json, base_url: "https://api.llama.fi", query: /metrics}
+    transform:
+      sql: "SELECT max(latency_ms) FROM raw"
+"""
+
+
+@pytest.fixture
+def http(monkeypatch):
+    """Answer every request with `http.body`; record the calls."""
+
+    class Http:
+        body: object = []
+        status = 200
+        calls: list = []
+
+    state = Http()
+    state.calls = []
+
+    def request(method, url, **kw):
+        state.calls.append((method, url, kw))
+        response = requests.Response()
+        response.status_code = state.status
+        response._content = json.dumps(state.body).encode()
+        return response
+
+    async def no_sleep(_):
+        return None
+
+    monkeypatch.setattr(dry_run_pr.requests, "request", request)
+    monkeypatch.setattr(dry_run_pr.asyncio, "sleep", no_sleep)
+    return state
+
+
+def _run(head, client, text=None, allow=ALLOW, path=FIXTURE):
+    changed = {f.function_id for f in head.functions}
+    return dry_run(head, text or open(path).read(), changed, client, allow, set())
 
 
 def _transform_manifest():
@@ -47,124 +93,99 @@ def _transform_manifest():
     )
 
 
+def test_extract_metric_is_measured_by_the_released_template(http):
+    http.body = [{"date": 1782864000, "tvl": 5_000_000.0}]
+    ok, md = _run(load_manifest(FIXTURE), FakeWarehouseClient())
+    assert ok, md
+    assert "observed 5000000.0" in md
+    assert http.calls[0][1].startswith("https://api.llama.fi/")
+
+
+def test_transform_metric_queries_the_warehouse_client(http):
+    http.body = [{"latency_ms": 480}, {"latency_ms": 90}]
+    client = FakeWarehouseClient([{"m": 480.0}])
+    ok, md = _run(_transform_manifest(), client, TRANSFORM_YAML)
+    assert ok, md
+    assert "observed 480.0" in md
+    assert client.queries == ["SELECT max(latency_ms) FROM raw"]
+
+
+def test_off_allowlist_host_is_refused_before_any_request(http):
+    head = load_manifest(FIXTURE)
+    head.functions[0].source.base_url = "https://evil.example"
+    ok, md = _run(head, FakeWarehouseClient())
+    assert not ok and "allowlist" in md
+    assert http.calls == []
+
+
+def test_a_transform_reading_a_private_table_never_reaches_the_warehouse(http):
+    """The sandbox limits a model to its declared tables; this runner's key has no such limit."""
+    head = _transform_manifest()
+    head.functions[0].transform.sql = "SELECT max(a) FROM filecoin.funding_model_static.x"
+    client = FakeWarehouseClient([{"m": 1.0}])
+    ok, _ = _run(head, client, TRANSFORM_YAML)
+    assert not ok
+    assert client.queries == []
+
+
+@pytest.mark.parametrize("status", [302, 404, 502])
+def test_a_non_200_answer_fails_the_gate(http, status):
+    http.status = status
+    ok, md = _run(load_manifest(FIXTURE), FakeWarehouseClient())
+    assert not ok and f"HTTP {status}" in md
+    assert all(kw["allow_redirects"] is False for _, _, kw in http.calls)
+
+
+def test_a_missing_source_secret_is_named(http, monkeypatch):
+    monkeypatch.delenv("BERYX_API_TOKEN", raising=False)
+    head = _transform_manifest()
+    head.functions[0].source.auth_secret_ref = "BERYX_API_TOKEN"
+    text = TRANSFORM_YAML.replace(
+        "query: /metrics", "query: /metrics, auth: {type: bearer, secret_ref: BERYX_API_TOKEN}"
+    )
+    ok, md = _run(head, FakeWarehouseClient(), text)
+    assert not ok and "BERYX_API_TOKEN is not available" in md
+    assert http.calls == []
+
+
+def test_only_the_changed_function_is_fetched(http):
+    http.body = [{"date": 1782864000, "tvl": 1.0}]
+    text = open(FIXTURE).read() + (
+        "  - function_id: untouched\n    source: {base_url: 'https://api.drand.sh', query: /x}\n"
+    )
+    head = load_manifest(FIXTURE)
+    ok, md = _run(head, FakeWarehouseClient(), text)
+    assert ok, md
+    assert [c[1] for c in http.calls if "drand" in c[1]] == []
+    assert len(http.calls) == 1
+
+
+def test_a_secret_is_given_only_to_the_function_that_declares_it(http, monkeypatch):
+    monkeypatch.setenv("BERYX_API_TOKEN", "fake-token")
+    http.body = [{"date": 1782864000, "tvl": 1.0}]
+    ok, md = _run(load_manifest(FIXTURE), FakeWarehouseClient())
+    assert ok, md
+
+
+def test_a_function_the_template_does_not_read_fails_the_gate(http):
+    ok, md = _run(load_manifest(FIXTURE), FakeWarehouseClient(), "functions: []")
+    assert not ok and "expected one reading" in md
+    assert http.calls == []
+
+
+def test_no_released_template_stops_the_run(artio):
+    artio.code = ""
+    with pytest.raises(RuntimeError, match="no released"):
+        _run(load_manifest(FIXTURE), FakeWarehouseClient())
+
+
+def test_nothing_changed_fetches_no_template(artio):
+    ok, md = dry_run(load_manifest(FIXTURE), "", set(), FakeWarehouseClient(), ALLOW, set())
+    assert ok and artio.fetched == 0
+
+
 def test_changed_ids_detects_modified_and_added():
     base = load_manifest("tests/fixtures/chainsafe_oso.yaml")
     head = base.model_copy(deep=True)
     head.functions[0].sla.threshold_value = 2.0
     assert base.functions[0].function_id in changed_function_ids(base, head)
-
-
-def test_dry_run_success_reads_back_and_cleans_up():
-    head = load_manifest("tests/fixtures/chainsafe_oso.yaml")
-    changed = {head.functions[0].function_id}
-    client = FakeOsoClient(
-        run_status="SUCCESS", query_rows=[{"date": "2026-07-01", "tvl": 5_000_000.0}]
-    )
-    ok, md = dry_run(head, changed, client, "org", ALLOW, AS_OF)
-    assert ok is True
-    assert not client._datasets  # every provisioned dataset was deleted
-
-
-def test_dry_run_off_allowlist_fails():
-    head = load_manifest("tests/fixtures/chainsafe_oso.yaml")
-    head.functions[0].source.base_url = "https://evil.example"
-    changed = {head.functions[0].function_id}
-    client = FakeOsoClient(run_status="SUCCESS", query_rows=[{"tvl": 1.0}])
-    ok, md = dry_run(head, changed, client, "org", ALLOW, AS_OF)
-    assert ok is False and "allowlist" in md.lower()
-
-
-def test_dry_run_failed_run_is_not_ok():
-    head = load_manifest("tests/fixtures/chainsafe_oso.yaml")
-    changed = {head.functions[0].function_id}
-    client = FakeOsoClient(run_status="FAILED", query_rows=[])
-    ok, md = dry_run(head, changed, client, "org", ALLOW, AS_OF)
-    assert ok is False
-
-
-def test_dry_run_leaves_the_production_dataset_alone():
-    """The durable dataset the nightly observes from must survive a dry-run untouched.
-
-    It used to be reused by name and then deleted in a `finally`, so labelling a PR
-    destroyed the production dataset for every function it touched — and an authenticated
-    source cannot be recreated by the nightly runner, which holds no credential.
-    """
-    head = load_manifest("tests/fixtures/chainsafe_oso.yaml")
-    fn = head.functions[0]
-    changed = {fn.function_id}
-    client = FakeOsoClient(
-        run_status="SUCCESS", query_rows=[{"date": "2026-07-01", "tvl": 5_000_000.0}]
-    )
-    production = dataset_name(head.team, fn.function_id)
-    production_id = client.create_dataset("org", production, production)
-
-    ok, _ = dry_run(head, changed, client, "org", ALLOW, AS_OF)
-
-    assert ok is True
-    assert client.find_dataset("org", production) == production_id
-
-
-def test_dry_run_evaluates_a_transform_metric():
-    """19 of the 32 adopted entries compute their value in SQL. The gate called
-    reduce_rows(rows, fn.source.extract) unconditionally, so `extract=None` raised
-    AttributeError and those PRs could never produce the live proof the gate demands."""
-    head = _transform_manifest()
-    changed = {head.functions[0].function_id}
-    client = FakeOsoClient(run_status="SUCCESS", query_rows=[{"m": 480.0}])
-
-    ok, md = dry_run(head, changed, client, "org", {"api.llama.fi"}, AS_OF)
-
-    assert ok is True, md
-    assert "480.0" in md
-
-
-def test_dry_run_deletes_its_own_dataset_when_reading_back_raises():
-    head = load_manifest("tests/fixtures/chainsafe_oso.yaml")
-    changed = {head.functions[0].function_id}
-
-    class Exploding(FakeOsoClient):
-        def query(self, sql: str) -> list[dict]:
-            raise RuntimeError("trino is down")
-
-    client = Exploding(run_status="SUCCESS", query_rows=[{"tvl": 1.0}])
-
-    ok, _ = dry_run(head, changed, client, "org", ALLOW, AS_OF)
-
-    assert ok is False
-    assert not client._datasets
-
-
-def test_dry_run_names_its_dataset_after_the_run_tag():
-    """Cleanup keys off a name that cannot collide with a durable one, so a dry-run can
-    only ever delete a dataset it created itself."""
-    head = load_manifest("tests/fixtures/chainsafe_oso.yaml")
-    fn = head.functions[0]
-    changed = {fn.function_id}
-    seen: list[str] = []
-
-    class Recording(FakeOsoClient):
-        def create_dataset(self, org_id: str, name: str, display_name: str) -> str:
-            seen.append(name)
-            return super().create_dataset(org_id, name, display_name)
-
-    client = Recording(run_status="SUCCESS", query_rows=[{"tvl": 1.0}])
-
-    dry_run(head, changed, client, "org", ALLOW, AS_OF, run_tag="pr42")
-
-    assert seen == [f"{dataset_name(head.team, fn.function_id)}_pr42"]
-
-
-def test_dry_run_cannot_be_given_a_run_tag_that_collides_with_a_durable_name():
-    head = load_manifest("tests/fixtures/chainsafe_oso.yaml")
-    client = FakeOsoClient(run_status="SUCCESS", query_rows=[{"tvl": 1.0}])
-    with pytest.raises(ValueError):
-        dry_run(head, set(), client, "org", ALLOW, AS_OF, run_tag="")
-
-
-def test_dry_run_defaults_to_measuring_today():
-    """The gate's job is proving the metric works NOW. It defaulted to --as-of 2026-07-01, so a
-    windowed metric was 'proven' against a window weeks in the past."""
-    from scripts.dry_run_pr import resolve_as_of
-
-    assert resolve_as_of("").date() == datetime.now(timezone.utc).date()
-    assert resolve_as_of("2026-07-01") == AS_OF

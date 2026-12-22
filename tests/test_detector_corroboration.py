@@ -1,45 +1,42 @@
 from datetime import datetime, timezone
 
-from fpm.adapters.oso import OsoAdapter
+from fpm.adapters.published import PublishedReadingAdapter
 from fpm.detectors.corroboration import CorroborationDetector, build_detectors
 from fpm.domain import window_for
 from fpm.manifest import load_manifest
-from fpm.oso.client import FakeOsoClient
+from fpm.oso.client import FakeWarehouseClient
 
 AS_OF = datetime(2026, 7, 1, tzinfo=timezone.utc)
-ALLOW = {"api.llama.fi"}
 
 
-def _reading(tvl_rows):
+def _reading(value):
     fn = load_manifest("tests/fixtures/chainsafe_oso.yaml").functions[0]
-    client = FakeOsoClient(run_status="SUCCESS", query_rows=tvl_rows)
-    reading = OsoAdapter(client, "org", ALLOW).fetch(
-        fn, "chainsafe", window_for(fn.sla.cadence, AS_OF)
-    )
-    return reading, fn
+    row = {"observed_at": "2026-07-01", "observed_value": value, "method": "m", "note": None}
+    adapter = PublishedReadingAdapter(FakeWarehouseClient([row]), "oso")
+    return adapter.fetch(fn, "chainsafe", window_for(fn.sla.cadence, AS_OF)), fn
 
 
 def test_no_signal_when_corroborates():
-    reading, fn = _reading([{"date": 1, "tvl": 1_000_000}])
-    det = CorroborationDetector(FakeOsoClient(query_rows=[{"v": 1_020_000}]), "SELECT 1", "v")
+    reading, fn = _reading(1_000_000)
+    det = CorroborationDetector(FakeWarehouseClient(query_rows=[{"v": 1_020_000}]), "SELECT 1", "v")
     assert det.run(reading, fn).signal == "no_signal"
 
 
 def test_signal_when_diverges():
-    reading, fn = _reading([{"date": 1, "tvl": 1_000_000}])
-    det = CorroborationDetector(FakeOsoClient(query_rows=[{"v": 5_000_000}]), "SELECT 1", "v")
+    reading, fn = _reading(1_000_000)
+    det = CorroborationDetector(FakeWarehouseClient(query_rows=[{"v": 5_000_000}]), "SELECT 1", "v")
     assert det.run(reading, fn).signal == "signal_detected"
 
 
 def test_insufficient_when_no_corroborating_row():
-    reading, fn = _reading([{"date": 1, "tvl": 1_000_000}])
-    det = CorroborationDetector(FakeOsoClient(query_rows=[]), "SELECT 1", "v")
+    reading, fn = _reading(1_000_000)
+    det = CorroborationDetector(FakeWarehouseClient(query_rows=[]), "SELECT 1", "v")
     assert det.run(reading, fn).signal == "insufficient_data"
 
 
 def test_build_detectors_adds_corroboration_only_with_client():
     assert len(build_detectors()._detectors) == 1
-    assert len(build_detectors(FakeOsoClient())._detectors) == 2
+    assert len(build_detectors(FakeWarehouseClient())._detectors) == 2
 
 
 def test_registry_isolates_raising_detector():
@@ -53,7 +50,7 @@ def test_registry_isolates_raising_detector():
 
     from fpm.detectors.base import DetectorRegistry
 
-    reading, fn = _reading([{"date": 1, "tvl": 1_000_000}])
+    reading, fn = _reading(1_000_000)
     results = DetectorRegistry([_Boom()]).results(reading, fn)
     assert len(results) == 1
     assert results[0].signal == "insufficient_data"

@@ -5,8 +5,6 @@ on:
 permissions:
   contents: read
 concurrency:
-  # Two dry-runs for the same PR would share a throwaway dataset name and delete it
-  # out from under each other. One at a time, per PR.
   group: dry-run-${{ github.event.pull_request.number }}
   cancel-in-progress: false
 jobs:
@@ -54,12 +52,12 @@ jobs:
       - name: Live dry-run over changed functions
         env:
           OSO_API_KEY: ${{ secrets.OSO_API_KEY }}
-          OSO_ORG_ID: ${{ vars.OSO_ORG_ID }}
-          RUN_TAG: pr${{ github.event.pull_request.number }}
+          # The model runs on this runner, so it needs the source tokens Artio holds. They are
+          # only ever sent to a host on the BASE allowlist.
+          GH_API_TOKEN: ${{ secrets.GH_API_TOKEN }}
+          BERYX_API_TOKEN: ${{ secrets.BERYX_API_TOKEN }}
         run: |
           set -euo pipefail
-          # No source credential here: an auth.secret_ref names a secret in OSO's own environment,
-          # which OSO resolves at run time, so even a throwaway dataset needs none from this runner.
           rc=0
           while IFS= read -r f; do
             [ -z "$f" ] && continue
@@ -68,7 +66,6 @@ jobs:
             if [ -f "/tmp/pr_base/$f" ]; then base_arg="--base /tmp/pr_base/$f"; fi
             uv run python -m scripts.dry_run_pr "/tmp/pr_head/$f" $base_arg \
               --allowlist registry/_allowlist.txt \
-              --sql-allowlist registry/_sql_allowlist.txt --oso-org "$OSO_ORG_ID" \
-              --run-tag "$RUN_TAG" --summary "$GITHUB_STEP_SUMMARY" || rc=1
+              --sql-allowlist registry/_sql_allowlist.txt --summary "$GITHUB_STEP_SUMMARY" || rc=1
           done < /tmp/changed_manifests.txt
           exit $rc

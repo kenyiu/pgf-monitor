@@ -25,10 +25,10 @@ def test_draft_includes_extract_path():
 
 
 def test_validate_source_clean_on_allowlisted():
-    warns = validate_source(_inf(), "chainsafe", {"api.llama.fi"}, AS_OF)
+    warns = validate_source(_inf(), {"api.llama.fi"})
     assert warns == []
 
 
 def test_validate_source_warns_off_allowlist():
-    warns = validate_source(_inf(), "chainsafe", {"example.com"}, AS_OF)
+    warns = validate_source(_inf(), {"example.com"})
     assert any("allowlist" in w.lower() for w in warns)

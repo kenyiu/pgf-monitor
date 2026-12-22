@@ -164,9 +164,9 @@ def assert_adjudicated(bundles: list[ReviewBundle]) -> None:
     """Refuse the whole batch if any verdict was auto-approved rather than adjudicated.
 
     The system's central claim is that a verdict is a human act. `--dev-auto-approve` exists so
-    the pipeline can be exercised end-to-end without a reviewer, and `scripts/run_full_review.sh`
-    used it while also landing to the normal tables — so the public verdict table could carry
-    rows nobody read. Checked before anything is published: a batch is refused whole, never
+    the pipeline can be exercised end-to-end without a reviewer, and a wrapper script once used it
+    while also landing to the normal tables — so the public verdict table could carry rows nobody
+    read. Checked before anything is published: a batch is refused whole, never
     half-landed.
     """
     offenders = [

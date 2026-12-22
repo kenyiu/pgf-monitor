@@ -1,11 +1,11 @@
-"""Generate and publish the two structural exports (see `fpm.exports` for what they are and why).
+"""Generate the two structural exports (see `fpm.exports` for what they are and why).
 
-  uv run python scripts/exports.py write                  # regenerate both CSVs from registry/
-  uv run python scripts/exports.py upload --oso-org UUID   # republish both as public static models
+  uv run python -m scripts.exports write      # regenerate both CSVs from registry/
 
-`write` is the only way these CSVs should ever change: they are derived from `registry/`, and
-`tests/test_exports.py` fails when the committed copies disagree with it. `upload` reuses the same
-publish path as the observation and threshold series, including the public read grant.
+This is the only way these CSVs should ever change: they are derived from `registry/`, and
+`tests/test_exports.py` fails when the committed copies disagree with it. Commit the result in the
+same PR as the manifest change. Artio reads both files from main every hour, so there is nothing to
+upload.
 """
 
 from __future__ import annotations
@@ -22,7 +22,6 @@ from fpm.exports import (
     save_rows,
     unresolved_kernel_ids,
 )
-from scripts.observations import upload
 
 
 def write() -> int:
@@ -43,22 +42,9 @@ def write() -> int:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="exports")
-    sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("write")
-    u = sub.add_parser("upload")
-    u.add_argument("--oso-org", required=True)
-    args = ap.parse_args(argv)
-
-    if args.cmd == "write":
-        return write()
-    # Regenerate first: publishing a stale CSV would put the registry and the warehouse out of
-    # step, and the whole point of these tables is that they answer for the registry.
-    rc = write()
-    if rc:
-        return rc
-    upload(args.oso_org, FUNCTIONS_CSV, "filpgf_kernel_functions")
-    upload(args.oso_org, METRICS_CSV, "filpgf_kernel_metrics")
-    return 0
+    ap.add_subparsers(dest="cmd", required=True).add_parser("write")
+    ap.parse_args(argv)
+    return write()
 
 
 if __name__ == "__main__":

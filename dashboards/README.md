@@ -1,35 +1,16 @@
 # Dashboards
 
-**One notebook.** `propgf-kernel-public.py` is the ProPGF monitoring dashboard, hosted in the
-`filecoin` org on artio.so (formerly oso.xyz) as `propgf-kernel-health-live`:
+**The live page is no longer published from here.** Since 2026-12-15 it is rendered on Artio, by the
+model `propgf_kernel_health_live` in the `propgf_kernel_health_live_page` dataset:
 
 <https://www.artio.so/filecoin/propgf-kernel-health-live/view>
 
 The `/view` suffix matters — that URL is readable without an account, while the bare
 `/filecoin/propgf-kernel-health-live` is the editor path and redirects to `/login`.
 
-It reads the two `filecoin.filpgf_public.*` mart tables and nothing else, queries live and embeds
-no data, so any OSO API key reproduces every number on it.
-
-**Publishing is automatic, and verified.** `published-page.yml` republishes on every push to
-this notebook and again daily at 09:10 UTC, then proves the result. It was manual until
-2026-09-20, and manual lost every time: twice in one afternoon on 2026-09-14, and again on
-2026-09-20 when the mart rebuilt to a new day and the page kept serving the previous one.
-
-CI publishes from a **checkout of `main`**, which is what makes "hosted == main" true by
-construction rather than by someone remembering. To do it by hand:
-`OSO_API_KEY=... uv run python scripts/publish_page.py`.
-
-**Two independent faults, and a hash only sees one.**
-`publishedNotebookByName{sourceHash}` is exactly `sha256sum` of this file, so it catches SOURCE
-drift — a change merged and never republished. It is blind to DATA staleness: a published
-notebook renders whatever it queried into a *static* page, so when the mart gains a day the
-numbers go old under an unchanged hash. `scripts/check_published_page.py` now reads the page's
-own provenance line ("as of `<date>` … `<b>N</b>` daily rows") and compares it with the mart.
-
-The two need different fixes and they are not interchangeable: `publishNotebook(force:true)`
-re-renders the *platform's* stored source (refreshes data, cannot fix drift), while uploading the
-file replaces that source (fixes both). `fpm.published_page.publish_action` picks.
+`propgf-kernel-public.py` is the notebook that model was built from. It still runs locally against the
+two `filecoin.filpgf_public.*` mart tables, but **editing it changes nothing on the live page**. The
+page model is edited in Artio.
 
 ## Two notebooks were retired on 2026-09-14
 
@@ -60,7 +41,7 @@ tables cannot support the claim:
 
 - **No money.** The design reference's committed-amount tiles and per-project USD bars are gone; the
   bar now tracks reading coverage. What a grant is worth belongs on no public page.
-- **Coverage, not SLA.** Every threshold was withdrawn on 2026-08-20, so the slot the
+- **Coverage, not SLA.** Every threshold was withdrawn when this was built (2026-08-20), so the slot the
   reference filled with "SLA met - 90d" carries reading coverage instead: the share of the
   periods a metric's own cadence expects that carry a value. Gaps are drawn amber and
   described as ours, never as a breach.
