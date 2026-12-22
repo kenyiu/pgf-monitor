@@ -45,7 +45,9 @@ class _Api:
     def mutate(self, name, input_type, value, fields):
         self.sent.append((name, value))
         return {
-            "createDataModel": {"dataModel": {"id": "new"}},
+            "createDataModel": {
+                "dataModel": {"id": "new", "latestRevision": {"revisionNumber": 1}}
+            },
             "createDataModelRevision": {"dataModelRevision": {"id": "r"}},
             "stageDatasetRelease": {"candidate": {"id": "c"}},
         }.get(name, {})
@@ -94,3 +96,11 @@ def test_somebody_elses_pending_release_is_not_replaced(api):
     with pytest.raises(SystemExit, match="already open"):
         d.release("org", "probelab", [_model()], {})
     assert fake.sent == []
+
+
+def test_a_new_model_writes_on_top_of_its_empty_first_revision(api):
+    fake = api([[]])
+    d.release("org", "probelab", [_model(CODE)], {})
+    revision = dict(fake.sent)["createDataModelRevision"]
+    assert revision["dataModelId"] == "new"
+    assert revision["expectedRevisionNumber"] == 1

@@ -163,9 +163,10 @@ def release(
                 "createDataModel",
                 "CreateDataModelInput",
                 {"orgId": org_id, "datasetId": dataset_id, "name": m.name, "isEnabled": True},
-                "dataModel{ id }",
+                "dataModel{ id latestRevision{ revisionNumber } }",
             )["dataModel"]
-            node = {"id": created["id"]}
+            # A new model already holds an empty revision 1.
+            node = created
             print(f"{m.name}: created model")
         revision = {
             "dataModelId": node["id"],
