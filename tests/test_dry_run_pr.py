@@ -151,8 +151,7 @@ def test_a_missing_source_secret_is_named(http, monkeypatch):
 def test_only_the_changed_function_is_fetched(http):
     http.body = [{"date": 1782864000, "tvl": 1.0}]
     text = open(FIXTURE).read() + (
-        "  - function_id: untouched\n"
-        "    source: {base_url: 'https://api.drand.sh', query: /x}\n"
+        "  - function_id: untouched\n    source: {base_url: 'https://api.drand.sh', query: /x}\n"
     )
     head = load_manifest(FIXTURE)
     ok, md = _run(head, FakeWarehouseClient(), text)
