@@ -2,8 +2,8 @@
 
 Monitoring system for Filecoin ProPGF kernel funding. Teams commit (function, SLA,
 source) manifests under `registry/`. This repo is the GOVERNANCE layer: it decides what is measured
-and against which bar, and owns the models that do it. Collection, history and the public page run on
-Artio. A human reviews and lands verdicts from here. Full picture: `README.md`. Role-specific playbooks:
+and against which bar. Collection, history, the public page and their
+model code live on Artio. A human reviews and lands verdicts from here. Full picture: `README.md`. Role-specific playbooks:
 `docs/guide-projects.md` (teams) and `docs/guide-reviewers.md` (committee).
 
 ## Commands
@@ -15,7 +15,7 @@ uv run python scripts/validate_draft.py --all          # drafts: schema+kernel+S
 uv run python -m scripts.validate_pr registry/<team>.yaml   # the PR gate, locally
 uv run python scripts/promote_draft.py registry/drafts/<team>.yaml --add-allowlist
 uv run fpm review <team> [--store DIR] [--dev-auto-approve] [--live --live-oso] [--as-of DATE]  # judges the PUBLISHED reading; fetches nothing
-uv run python -m scripts.dry_run_pr registry/<team>.yaml [--base OLD]   # run the generated model(s) here, live, writing nothing
+uv run python -m scripts.dry_run_pr registry/<team>.yaml [--base OLD]   # run the Artio template here, live, writing nothing
 uv run fpm report <team> --link URL [--intent "..."] [--out FILE]   # draft an entry from a URL
 uv run fpm land --store DIR --oso-org UUID [--public-name N --private-name N]
 uv run fpm contract <team> [--facts FILE] [--out FILE]   # render a grant contract from manifest + contracts/<team>.facts.yaml
@@ -113,24 +113,25 @@ the community use): `query-gtm-pipeline` (sales pipeline: `gtm_pipeline_by_stage
   because these two tables are a metric inventory and a funding column would invite joins that
   judge a team's readings against what it was paid. `grant_ref` is the join key for anyone who
   wants that; Karma issues it publicly.
-- **Collection is hourly on Artio, one generated model per metric** (dataset `filecoin.pgf_monitor`,
-  cron `0 * * * *`). `scripts/generate_models.py` renders them from `udms/pgf_monitor/pgf_monitor_readings.py`
-  plus `registry/`; `deploy-udms.yml` deploys on merge to main. The models read `registry/` from main at
-  run time, so a threshold change needs no deploy; a new metric, host, table or secret does. Never edit
-  a model on the platform: the next deploy overwrites it. Things that will bite:
-  - Hourly rows CANNOT be refetched. The models are incremental and changes ship `forwardsOnly`; the
-    deployer refuses a column change. Never delete a `pgf_m__*` model or `pgf_monitor_readings`, which
-    holds the pre-cutover rows, even for a retired metric: the daily series is rebuilt from their union.
-  - Model names are frozen (63-char cap, hash suffix past it). Renaming a `team` or `function_id`
-    starts a new table and orphans the history.
-  - A template edit re-releases all the hourly models. `udms/pgf_monitor/` is excluded from ruff for
-    that reason, and `tests/test_generate_models.py` pins a digest.
-  - The org has versioning on: stage -> check -> commit. One pending release per dataset; the deployer
-    stops if somebody else's is open.
+- **The hourly and daily models live in the Artio dataset `filecoin.pgf_monitor` and are edited
+  there.** This repo holds the registry, not their code. The hourly models run on cron `0 * * * *`,
+  one `pgf_m__<team>__<function_id>` model per registry function, and read `registry/` from main every
+  hour, so a changed query or threshold needs nothing else. A NEW function, a new host or a new secret
+  needs its Artio model created or updated by the Artio maintainers before it is measured. Rules for
+  them:
+  - Hourly rows CANNOT be refetched. Release a change to an incremental model `forwardsOnly`, add new
+    columns last, and never delete a `pgf_m__*` model or `pgf_monitor_readings` (it holds the rows
+    before 2026-12-15 17:00 UTC), even for a retired metric.
+  - A new per-function model must also be added to `pgf_monitor_readings_all`, which the daily series
+    is built from. Keep every retired model in that union.
+  - Model names: lower case, each character outside `a-z0-9` becomes `_`. A name over 63 characters is
+    cut to 56 and gets `_` plus the first 6 hex characters of sha256(`<team>/<function_id>`). Renaming a
+    `team` or `function_id` starts a new table and orphans the history.
+  - `pgf_monitor_readings` is the template the per-function models are copies of, and the PR dry run
+    executes its released code. Change it together with them.
 - **The published reading is the good hourly one nearest 05:23 UTC, method `oso-hourly`, and that is
   what an SLA is scored on** (Carl, 2026-12-21, until the signed wording is checked against a whole-day
-  basis). `pgf_sla_daily_rollup` summarizes every hourly reading; its `readings_missing_bar` is
-  information, never a verdict. Compliance is NOT stored: it is derived at render from the reading and
+  basis). Compliance is NOT stored: it is derived at render from the reading and
   that day's bar, so a corrected threshold fixes history.
 - **Correct the record by appending, with `scripts/corrections.py`.** `void` nulls a WRONG reading;
   `backfill` fills a MISSING day and is ignored where a value exists; `withdraw`/`set` change the bar
@@ -153,15 +154,15 @@ the community use): `query-gtm-pipeline` (sales pipeline: `gtm_pipeline_by_stage
 - Unix-epoch integer columns pair with the naive binds (`:now` + `from_unixtime`).
 - Nested objects flatten to `parent__field` columns; nested arrays are not reachable from `raw`.
 - Trino integer division truncates — CAST to DOUBLE.
-- `source.auth.secret_ref` names a secret in the OSO org's **Default environment**; the generated model
+- `source.auth.secret_ref` names a secret in the OSO org's **Default environment**; the function's Artio model
   declares that name and reads it at run time. The environment holds `GH_API_TOKEN` and
-  `BERYX_API_TOKEN`; a new `secret_ref` needs `addSecret` there first AND its name added
-  to the template's list, or the model refuses it. The repo holds only the name.
+  `BERYX_API_TOKEN`; a new `secret_ref` needs `addSecret` there first AND the Artio
+  maintainers to declare it in the model and in `pgf_monitor_readings`, or both refuse it. The repo holds only the name.
 - **Rotating a token = `updateSecretValue` on that environment secret**, plus the GitHub Actions secret
   of the same name, which the PR dry run uses. The Beryx token is a JWT that expires about every two
   months (current one 2027-02-12).
-- **Python on the platform stays structurally guarded.** The template only fetches the declared host,
-  binds one `raw` table and runs one SELECT; the arithmetic lives in `registry/`, so
+- **Python on the platform stays structurally guarded.** The hourly models only fetch the declared host,
+  bind one `raw` table and run one SELECT; the arithmetic lives in `registry/`, so
   `registry/<team>.yaml` remains the complete answer to how a metric is computed. Arbitrary per-metric
   Python would discard that guard. The one exception PARSES only: `udms/probelab/miner_power_by_agent.py`
   lands ProbeLab's chart (JSON embedded in an htmx fragment) unchanged in a public table, and the
@@ -182,10 +183,10 @@ the community use): `query-gtm-pipeline` (sales pipeline: `gtm_pipeline_by_stage
 
 `src/fpm/` review and governance (manifest, adapters, measure, evaluate, detectors, synthesize, pipeline,
 store, land, report/, governance/, transform/, kernel, drafts, exports) ·
-`tests/` mirrors it · `registry/` the trust anchor · `udms/` the models CI deploys (see above) · `fixtures/` offline responses ·
+`tests/` mirrors it · `registry/` the trust anchor · `udms/` the ProbeLab model CI deploys · `fixtures/` offline responses ·
 `dashboards/propgf-kernel-public.py`: the notebook the public page was built from. **Editing it changes
-nothing live**: since 2026-12-15 the page is rendered on Artio by `propgf_kernel_health_live`, whose
-source is not in git yet. The public URL needs the `/view` suffix
+nothing live**: since 2026-12-15 the page is rendered on Artio by `propgf_kernel_health_live`, which is
+edited in Artio. The public URL needs the `/view` suffix
 (`https://www.artio.so/filecoin/propgf-kernel-health-live/view`); the bare path 307s to `/login`.
 The web app moved from `www.oso.xyz` to `www.artio.so` on 2026-10-19 (the old host 301s);
 `api.oso.xyz` and `mcp.oso.xyz` did NOT move, so leave those URLs alone.

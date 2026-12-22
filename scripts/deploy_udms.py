@@ -1,24 +1,19 @@
-"""Deploy every model this repo owns to Artio, so what runs on the platform is what is in git.
+"""Deploy the repo's Python UDMs to Artio, so what runs on the platform is what is in git.
 
-  uv run python -m scripts.deploy_udms --oso-org UUID [--dataset NAME] [--run] [--dry-run]
+  uv run python -m scripts.deploy_udms --oso-org UUID [--run] [--dry-run]
 
-Sources: each `udms/<dataset>/<model>.{py,sql}`, plus the per-metric models rendered from
-`registry/` by `scripts/generate_models.py`. Only models whose code differs from the RELEASED
+Sources: each `udms/<dataset>/<model>.py`. Only models whose code differs from the RELEASED
 revision are touched, so a deploy with no change does nothing. `--dry-run` reads the platform and
 prints what would change without writing.
 
-Three rules protect the hourly history, which cannot be fetched again:
-
-- A change to an already-released incremental model ships `forwardsOnly`, so existing rows stay.
-  A change to its columns is refused outright: do that one by hand, new columns last.
-- A model whose function has left the registry is kept, never deleted, and stays in the union
-  table, because the daily series is rebuilt from that union.
-- A dataset has ONE pending release. If somebody else's is open, staging would silently replace
-  its contents, so the deploy stops instead.
+A dataset has ONE pending release. If somebody else's is open, staging would silently replace its
+contents, so the deploy stops instead.
 
 The organization has versioning on, so releases go through stage -> check -> commit
 (`createDataModelRelease` is rejected). `.github/workflows/deploy-udms.yml` runs this on merge to
 main. Do not edit these models on the platform: the next deploy overwrites the edit.
+
+The `filecoin.pgf_monitor` models are NOT deployed from here: they are maintained in Artio.
 """
 
 from __future__ import annotations
@@ -33,36 +28,11 @@ from pathlib import Path
 
 import requests
 
-from scripts.generate_models import (
-    PREFIX,
-    READINGS_ALL,
-    TEMPLATE,
-    TEMPLATE_NAME,
-    render_functions,
-    render_union,
-)
-
 API = "https://api.oso.xyz/v1/graphql"
 UDM_ROOT = Path("udms")
-READING_KEY = ["poll_slot", "team", "function_id"]
 
-
-@dataclass(frozen=True)
-class Dataset:
-    """A dataset this script may write to. Pinned by id: adopting one by name could publish, or
-    overwrite, an unrelated dataset that happened to share it."""
-
-    id: str
-    cron: str
-    public: bool
-
-
-DATASETS = {
-    # The upstream is a public page, so the landed table is public-read too.
-    "probelab": Dataset("fa60a4d7-c558-4e05-a4ad-bfdb84f61778", "41 3 * * *", True),
-    # Private: consumers read filpgf_public, which is built from this.
-    "pgf_monitor": Dataset("08a2ed80-b58a-4b2b-8db4-c42f7538ccd0", "0 * * * *", False),
-}
+# Pinned by id: adopting a dataset by name could overwrite an unrelated one that shared it.
+DATASETS = {"probelab": "fa60a4d7-c558-4e05-a4ad-bfdb84f61778"}
 
 
 @dataclass(frozen=True)
@@ -70,8 +40,6 @@ class Model:
     dataset: str
     name: str
     code: str
-    language: str = "python"
-    incremental: bool = False
 
 
 _COLUMN = re.compile(r'oso\.Column\(\s*name="([^"]+)",\s*type="([^"]+)"')
@@ -110,29 +78,14 @@ def _mutate(name: str, input_type: str, value: dict, fields: str) -> dict:
 
 
 def schema_of(model: Model) -> list[dict]:
-    """Declared columns. A SQL model declares none: the release check resolves them."""
-    if model.language == "sql":
-        return []
     cols = [{"name": n, "type": t} for n, t in _COLUMN.findall(model.code)]
     if not cols:
         raise SystemExit(f"{model.name}: no oso.Column(...) declarations found")
     return cols
 
 
-def discover(live_names: set[str], root: Path = UDM_ROOT) -> list[Model]:
-    """Every model the repo declares. `live_names` are the platform's pgf_monitor models, needed so
-    the union keeps the ones whose function has since left the registry."""
-    out: list[Model] = []
-    for path in sorted([*root.glob("*/*.py"), *root.glob("*/*.sql")]):
-        if path.stem == TEMPLATE_NAME:
-            continue  # the template; its own table is retired, holds pre-cutover history
-        language = "sql" if path.suffix == ".sql" else "python"
-        out.append(Model(path.parent.name, path.stem, path.read_text(), language))
-    metrics = render_functions()
-    out += [Model("pgf_monitor", n, code, incremental=True) for n, code in metrics.items()]
-    kept = sorted(set(metrics) | {n for n in live_names if n.startswith(PREFIX)})
-    union = render_union(TEMPLATE.read_text(), kept)
-    out.append(Model("pgf_monitor", READINGS_ALL, union, "sql"))
+def discover(root: Path = UDM_ROOT) -> list[Model]:
+    out = [Model(p.parent.name, p.stem, p.read_text()) for p in sorted(root.glob("*/*.py"))]
     unknown = {m.dataset for m in out} - set(DATASETS)
     if unknown:
         raise SystemExit(f"udms/ folder(s) not pinned in DATASETS: {sorted(unknown)}")
@@ -141,13 +94,13 @@ def discover(live_names: set[str], root: Path = UDM_ROOT) -> list[Model]:
 
 def live_models(name: str) -> dict[str, dict]:
     """{model name: node} for a pinned dataset, after checking it is still the one we pinned."""
-    pinned = DATASETS[name]
+    dataset_id = DATASETS[name]
     d = _gql(
         "query($w:JSON){ datasets(first:1, where:$w){ edges{ node{ id name type } } } }",
-        {"w": {"id": {"eq": pinned.id}}},
+        {"w": {"id": {"eq": dataset_id}}},
     )["datasets"]["edges"]
     if not d or d[0]["node"]["name"] != name or d[0]["node"]["type"] != "USER_MODEL":
-        raise SystemExit(f"pinned dataset {name} {pinned.id} is missing or no longer matches")
+        raise SystemExit(f"pinned dataset {name} {dataset_id} is missing or no longer matches")
     models: dict[str, dict] = {}
     after = None
     while True:
@@ -155,8 +108,8 @@ def live_models(name: str) -> dict[str, dict]:
             "query($w:JSON,$a:String){ dataModels(first:100, after:$a, where:$w){ "
             "pageInfo{ hasNextPage endCursor } edges{ node{ id name "
             "latestRevision{ revisionNumber } "
-            "latestRelease{ revision{ kind code } } } } } }",
-            {"w": {"dataset_id": {"eq": pinned.id}}, "a": after},
+            "latestRelease{ revision{ code } } } } } }",
+            {"w": {"dataset_id": {"eq": dataset_id}}, "a": after},
         )["dataModels"]
         models.update({e["node"]["name"]: e["node"] for e in page["edges"]})
         if not page["pageInfo"]["hasNextPage"]:
@@ -169,23 +122,9 @@ def _released(node: dict | None) -> dict:
 
 
 def plan(models: list[Model], live: dict[str, dict]) -> list[Model]:
-    """The models whose code is not what is released, refusing any that would lose history."""
-    changed = []
-    for m in models:
-        released = _released(live.get(m.name))
-        # Against what is RELEASED, not the latest revision: a revision whose release failed would
-        # otherwise read as unchanged forever while the platform kept running the old code.
-        if released.get("code") == m.code:
-            continue
-        if released and m.incremental:
-            if released["kind"] != "INCREMENTAL_BY_UNIQUE_KEY":
-                raise SystemExit(f"{m.name}: released as {released['kind']}, expected incremental")
-            if _COLUMN.findall(released["code"]) != _COLUMN.findall(m.code):
-                raise SystemExit(
-                    f"{m.name}: columns changed on an append-only table; release it by hand"
-                )
-        changed.append(m)
-    return changed
+    # Against what is RELEASED, not the latest revision: a revision whose release failed would
+    # otherwise read as unchanged forever while the platform kept running the old code.
+    return [m for m in models if _released(live.get(m.name)).get("code") != m.code]
 
 
 def _candidate(dataset_id: str, where: dict) -> dict | None:
@@ -214,7 +153,7 @@ def release(
     org_id: str, dataset: str, changed: list[Model], live: dict[str, dict], polls: int = 90
 ) -> list[str]:
     """Create the revisions, stage them as one release, wait for its check, commit. Returns ids."""
-    dataset_id = DATASETS[dataset].id
+    dataset_id = DATASETS[dataset]
     refuse_foreign_candidate(dataset_id)
     staged = []
     for m in changed:
@@ -231,26 +170,21 @@ def release(
         revision = {
             "dataModelId": node["id"],
             "name": m.name,
-            "language": m.language,
+            "language": "python",
             "code": m.code,
             "schema": schema_of(m),
-            "kind": "INCREMENTAL_BY_UNIQUE_KEY" if m.incremental else "FULL",
+            "kind": "FULL",
             "description": f"Deployed from filecoin-project/pgf-monitor {_sha()}",
             "cron": "",
             "expectedRevisionNumber": (node.get("latestRevision") or {}).get("revisionNumber", 0),
         }
-        if m.incremental:
-            revision["kindOptions"] = {"uniqueKeyColumns": READING_KEY}
         rev = _mutate(
             "createDataModelRevision",
             "CreateDataModelRevisionInput",
             revision,
             "dataModelRevision{ id }",
         )["dataModelRevision"]
-        entry = {"dataModelId": node["id"], "dataModelRevisionId": rev["id"]}
-        if m.incremental and _released(node):
-            entry |= {"forwardsOnly": True, "forwardsOnlyDefaults": []}
-        staged.append(entry)
+        staged.append({"dataModelId": node["id"], "dataModelRevisionId": rev["id"]})
 
     candidate = _mutate(
         "stageDatasetRelease",
@@ -330,14 +264,9 @@ def main(argv: list[str] | None = None) -> int:
         print("OSO_API_KEY is not set", file=sys.stderr)
         return 1
     live = {name: live_models(name) for name in DATASETS}
-    models = discover(set(live["pgf_monitor"]))
+    models = discover()
     for m in models:
         schema_of(m)  # fail before touching the platform
-    declared = {m.name for m in models}
-    for gone in sorted(
-        n for n in live["pgf_monitor"] if n.startswith(PREFIX) and n not in declared
-    ):
-        print(f"{gone}: not in the registry any more; kept for its history")
     for dataset in [args.dataset] if args.dataset else list(DATASETS):
         mine = [m for m in models if m.dataset == dataset]
         changed = plan(mine, live[dataset])
@@ -349,7 +278,7 @@ def main(argv: list[str] | None = None) -> int:
             continue
         ids = release(args.oso_org, dataset, changed, live[dataset])
         if args.run:
-            run_and_wait(DATASETS[dataset].id, ids)
+            run_and_wait(DATASETS[dataset], ids)
     return 0
 
 

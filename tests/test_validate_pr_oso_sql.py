@@ -7,6 +7,7 @@ gates must therefore refuse a table they were not given — and refuse it BEFORE
 
 from __future__ import annotations
 
+import pytest
 import yaml
 
 from fpm.manifest import FunctionSpec, Manifest, SlaSpec, SourceSpec
@@ -87,12 +88,14 @@ def _dry(manifest: Manifest, client, tables: set[str]):
     return dry_run(manifest, text, {fn.function_id}, client, set(), tables)
 
 
+@pytest.mark.usefixtures("artio")
 def test_dry_run_reads_the_warehouse():
     ok, md = _dry(GOOD, FakeWarehouseClient([{"_col0": 18801.89}]), ALLOWED)
     assert ok, md
     assert "observed 18801.89" in md
 
 
+@pytest.mark.usefixtures("artio")
 def test_dry_run_fails_closed_without_a_table_allowlist():
     client = FakeWarehouseClient([{"_col0": 1.0}])
     ok, md = _dry(GOOD, client, set())
@@ -100,6 +103,7 @@ def test_dry_run_fails_closed_without_a_table_allowlist():
     assert client.queries == []
 
 
+@pytest.mark.usefixtures("artio")
 def test_dry_run_refuses_a_private_table_before_querying():
     client = FakeWarehouseClient([{"_col0": 1.0}])
     ok, md = _dry(PRIVATE_READ, client, ALLOWED)
