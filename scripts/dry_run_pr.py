@@ -1,9 +1,9 @@
 """Committee-labeled live dry-run over CHANGED functions only.
 
-Runs the very model a merge would deploy: `generate_models` renders it from the PR's manifest, and
-this script executes it here, with a stand-in for the platform SDK that fetches over HTTP and
-queries the warehouse read-only. So what the gate proves is what the hourly run will do, and
-nothing is created on the platform.
+Runs the hourly measurement code RELEASED in Artio (`filecoin.pgf_monitor.pgf_monitor_readings`,
+fetched at run time) over the PR's manifest, with a stand-in for the platform SDK that fetches over
+HTTP and queries the warehouse read-only. So the gate proves the function live without model code
+in git, and nothing is created on the platform.
 
 Hosts and warehouse tables are checked against the BASE allowlists, so a label cannot smuggle in an
 endpoint or a table the same PR added. The SQL is re-validated structurally here because the
@@ -29,7 +29,10 @@ from fpm.governance.fields import bucket_for
 from fpm.manifest import FunctionSpec, Manifest
 from fpm.oso.client import WarehouseClient
 from fpm.transform.validate import validate_transform_sql, validate_warehouse_sql
-from scripts.generate_models import TEMPLATE, model_name, render_function
+from scripts.deploy_udms import _gql
+
+TEMPLATE_NAME = "pgf_monitor_readings"
+DATASET_ID = "08a2ed80-b58a-4b2b-8db4-c42f7538ccd0"
 
 
 def changed_function_ids(base: Manifest | None, head: Manifest) -> set[str]:
@@ -65,7 +68,7 @@ class _Frame:
 
 
 class LocalContext:
-    """The three `oso.AsyncContext` calls the template makes, on this machine."""
+    """The `oso.AsyncContext` calls the template makes, on this machine."""
 
     def __init__(self, client: WarehouseClient, needed_secret: str | None) -> None:
         self._client = client
@@ -88,14 +91,16 @@ class LocalContext:
         return _Frame(await asyncio.to_thread(self._client.query, sql))
 
     async def secret(self, name: str) -> str:
+        if name != self._needed:
+            return ""
         value = os.environ.get(name, "")
-        if not value and name == self._needed:
+        if not value:
             raise RuntimeError(f"secret {name} is not available to this runner")
         return value
 
 
 def load_model(code: str, name: str) -> types.ModuleType:
-    """Execute a rendered model against stubs: `oso` exists only inside the platform sandbox, and
+    """Execute a model against stubs: `oso` exists only inside the platform sandbox, and
     pyarrow is used only to shape the returned table, so rows come back as plain dicts."""
     oso = types.ModuleType("oso")
     oso.model = lambda **_: lambda fn: fn
@@ -112,7 +117,7 @@ def load_model(code: str, name: str) -> types.ModuleType:
     sys.modules.update(oso=oso, pyarrow=pa)
     try:
         module = types.ModuleType(name)
-        exec(compile(code, name, "exec"), module.__dict__)  # noqa: S102 — our own template
+        exec(compile(code, name, "exec"), module.__dict__)  # noqa: S102 — released by the Artio maintainers
     finally:
         for key, value in saved.items():
             if value is None:
@@ -122,24 +127,34 @@ def load_model(code: str, name: str) -> types.ModuleType:
     return module
 
 
+def template_code() -> str:
+    edges = _gql(
+        "query($w:JSON){ dataModels(first:1, where:$w){ edges{ node{ "
+        "latestRelease{ revision{ code } } } } } }",
+        {"w": {"dataset_id": {"eq": DATASET_ID}, "name": {"eq": TEMPLATE_NAME}}},
+    )["dataModels"]["edges"]
+    release = edges[0]["node"]["latestRelease"] if edges else None
+    if not release:
+        raise RuntimeError(f"no released {TEMPLATE_NAME} model in Artio dataset {DATASET_ID}")
+    return release["revision"]["code"]
+
+
 def measure_once(
     fn: FunctionSpec,
-    team: str,
+    code: str,
     manifest_text: str,
     client: WarehouseClient,
     allowlist: set[str],
     sql_allowlist: set[str],
 ) -> dict:
-    """One reading, exactly as the deployed model would record it."""
+    """One reading, as the released template would record it."""
     if fn.source.kind == "oso-sql":
         validate_warehouse_sql(fn.source.sql, sql_allowlist)
     elif not host_allowed(fn.source.base_url, allowlist):
         raise ValueError(f"egress not allowed: {fn.source.base_url} is not on the allowlist")
     if fn.transform is not None:
         validate_transform_sql(fn.transform.sql)
-    name = model_name(team, fn.function_id)
-    code = render_function(TEMPLATE.read_text(), "head.yaml", team, fn, sql_allowlist)
-    module = load_model(code, name)
+    module = load_model(code, TEMPLATE_NAME)
     files = {
         "head.yaml": manifest_text,
         "_allowlist.txt": "\n".join(sorted(allowlist)),
@@ -149,10 +164,24 @@ def measure_once(
     async def registry(context, token):
         return "pull-request", files
 
+    parse = module.parse_yaml
+
+    def only_this_function(text: str) -> dict:
+        doc = parse(text)
+        mine = [f for f in doc["functions"] if str(f.get("function_id")) == fn.function_id]
+        return {**doc, "functions": mine}
+
+    # The template measures every function it is given; only a guarded one may be fetched.
+    if not hasattr(module, "_registry"):
+        raise RuntimeError(f"{TEMPLATE_NAME} has no _registry to replace")
     module._registry = registry
-    rows = asyncio.run(getattr(module, name)(LocalContext(client, fn.source.auth_secret_ref)))
-    if len(rows) != 1:
-        raise ValueError(f"expected one reading, got {len(rows)}: {rows}")
+    module.parse_yaml = only_this_function
+    rows = asyncio.run(
+        getattr(module, TEMPLATE_NAME)(LocalContext(client, fn.source.auth_secret_ref))
+    )
+    if len(rows) != 1 or rows[0]["function_id"] != fn.function_id:
+        errors = [r.get("error") for r in rows]
+        raise ValueError(f"expected one reading of {fn.function_id}, got {len(rows)}: {errors}")
     return rows[0]
 
 
@@ -164,12 +193,13 @@ def dry_run(
     allowlist: set[str],
     sql_allowlist: set[str],
 ) -> tuple[bool, str]:
-    lines, ok = [], True
+    lines, ok, code = [], True, ""
     for fn in head.functions:
         if fn.function_id not in changed or fn.source.kind == "fixture":
             continue
+        code = code or template_code()
         try:
-            row = measure_once(fn, head.team, manifest_text, client, allowlist, sql_allowlist)
+            row = measure_once(fn, code, manifest_text, client, allowlist, sql_allowlist)
             passed = row["status"] == "ok"
             detail = f"observed {row['value']}" if passed else str(row["error"])
         except Exception as exc:  # noqa: BLE001 — one function must not abort the whole gate

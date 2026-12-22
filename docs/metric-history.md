@@ -331,7 +331,7 @@ stating plainly, because they affect how the published series should be read:
   A backfilled age row inserted between two nightlies is therefore checked by nobody unless you
   do it by hand, which is why the check above was run manually against both neighbours.
 - **A single sample stands for a whole day.** The published reading is one taken at roughly
-  05:23 UTC; the other hourly readings are summarized in `pgf_monitor.pgf_sla_daily_rollup`. For a gauge, that is a sample, not a summary: an endpoint down for six hours in the
+  05:23 UTC; the other hourly readings stay in `filecoin.pgf_monitor`. For a gauge, that is a sample, not a summary: an endpoint down for six hours in the
   afternoon reads as healthy, and one down for ninety seconds at 05:30 reads as broken. Read a run
   of days rather than any single day. (Two metrics are exceptions — see the
   [appendix](#appendix--two-metrics-that-report-their-own-window).)
@@ -431,8 +431,8 @@ outgrew that. What replaces it:
   measured against.
 - **Corrections are rows, not edits.** `pgf_monitor_records.corrections` and `threshold_corrections`
   record who changed what, when and why; the raw reading underneath is untouched.
-- **What is measured, and against which bar, still changes only by reviewed PR** in this repo, as does
-  the code of every model that measures it.
+- **What is measured, and against which bar, still changes only by reviewed PR** in this repo. The code
+  of the models that measure it lives in Artio.
 
 The two CSVs stay as the record of what was believed up to that date. Adjudicated verdicts are a third
 thing, published to a separate warehouse table, as

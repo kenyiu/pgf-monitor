@@ -89,7 +89,9 @@ entry report `sla.statement`, `sla.metric`, `sla.threshold`, `sla.cadence`, and 
 Its table lists every team, metric, source host, and whether the entry is adopted or a draft.
 
 **Is it currently green?** Current readings are not in this repo: they are collected hourly on Artio
-and published once a day. Read the
+and published once a day, by models that live in the Artio dataset `filecoin.pgf_monitor` and are
+edited there. A metric newly added to the registry has no readings until the Artio maintainers
+create its model. Read the
 [live dashboard](https://www.artio.so/filecoin/propgf-kernel-health-live/view), or, with an OSO API
 key, query `filecoin.filpgf_public.kernel_timeseries_metrics_by_project`
 (`$BASE/docs/public-datasets.md` is its contract). If you can reach neither, say so. Do not answer

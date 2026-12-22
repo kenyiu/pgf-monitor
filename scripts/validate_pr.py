@@ -1,4 +1,4 @@
-"""Static PR gate: schema + model rendering + base-ref egress + goalpost report.
+"""Static PR gate: schema + base-ref egress + goalpost report.
 
 Judgment lives here (tested); the workflow YAML is glue. Never fetches anything live.
 """
@@ -18,7 +18,6 @@ from fpm.transform.validate import (
     validate_transform_sql,
     validate_warehouse_sql,
 )
-from scripts.generate_models import TEMPLATE, render_function
 from scripts.pr_report import render_report
 
 
@@ -29,7 +28,6 @@ def validate_manifest(
     sql_allowlist: set[str] | None = None,
 ) -> tuple[bool, str]:
     problems: list[str] = []
-    template = TEMPLATE.read_text()
     for fn in head.functions:
         if fn.source.kind == "fixture":
             continue
@@ -46,11 +44,6 @@ def validate_manifest(
                 f"{fn.function_id}: base_url host not on allowlist ({fn.source.base_url})"
             )
             continue
-        try:
-            code = render_function(template, "head.yaml", head.team, fn, sql_allowlist or set())
-            compile(code, fn.function_id, "exec")
-        except Exception as exc:  # what merges must render to a model Artio can run
-            problems.append(f"{fn.function_id}: hourly model does not render ({exc})")
         if fn.transform is not None:
             try:
                 validate_transform_sql(fn.transform.sql)

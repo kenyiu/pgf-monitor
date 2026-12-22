@@ -258,8 +258,8 @@ is a breach, and neither should render as one.
 
 ## Regenerating
 
-This repo owns what is measured and the models that measure it. The two structural tables are derived
-from `registry/`:
+This repo owns what is measured. The hourly and daily models live in the Artio dataset
+`filecoin.pgf_monitor` and are edited there. The two structural tables are derived from `registry/`:
 
 ```bash
 uv run python -m scripts.exports write     # CSVs from registry/; Artio reads them from main hourly

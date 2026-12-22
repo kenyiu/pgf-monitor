@@ -75,11 +75,10 @@ ORDER BY team, function_id;
    A goalpost move never *fails* the job: material changes are reported and the gate still
    exits 0, because withdrawing or loosening a commitment is a governance decision for the
    committee, not a rule violation for CI to block. The gate goes red only on things no
-   committee vote can make safe — schema errors, a kernel slot that doesn't match, a source
-   that won't render to a runnable model, transform SQL outside the single-SELECT guard, or a host that
+   committee vote can make safe — schema errors, a kernel slot that doesn't match, transform SQL outside the single-SELECT guard, or a host that
    isn't on the allowlist.
 2. If the entry looks right, apply the **`dry-run-ok` label**: the live dry-run
-   renders the exact model a merge would deploy, runs it once on the CI runner and posts the
+   fetches the measurement code released in Artio (`pgf_monitor_readings`), runs it once on the CI runner and posts the
    observed value. It creates nothing on Artio. If the entry declares an `auth.secret_ref`, the
    label also sends that token to the declared host, so check the host first.
    A FAILED run blocks merge — this is what catches "works on my machine" sources.
@@ -93,21 +92,19 @@ ORDER BY team, function_id;
 
 ## 4b. The time series
 
-Nothing to run. Artio polls every adopted metric hourly (`filecoin.pgf_monitor`, one model per
-metric), keeps one reading a day, joins it to the bar as it stood that day, and rebuilds the public
-mart daily. Merging a manifest is what starts, changes or stops a metric:
+Artio polls every adopted metric hourly, keeps one reading a day, joins it to the bar as it stood
+that day, and rebuilds the public mart daily. The hourly and daily models live in the Artio dataset
+`filecoin.pgf_monitor` and are edited there; this repo holds the registry.
 
 | You merge | What happens |
 |---|---|
-| a new metric | `deploy-udms.yml` creates its hourly model and runs it |
-| a changed threshold | nothing to deploy; the models read `registry/` from main every hour |
-| a changed source or SQL | the next run uses it; a changed table or secret re-releases that model |
+| a new metric, host or secret | not measured until the Artio maintainers create or update its model |
+| a changed threshold or query | nothing else to do; the models read `registry/` from main every hour |
+| a new warehouse table in a query | the Artio maintainers update its model |
 | a removed metric | polling writes nothing more for it; its table and history are kept |
 
 The daily reading is the good one nearest 05:23 UTC, the time the old nightly ran, and it is **what
-an SLA is judged on**. `pgf_monitor.pgf_sla_daily_rollup` sits beside it with the day's fetch success
-rate, range and worst value across every hourly reading. Its `readings_missing_bar` is information,
-not a verdict: whether a bar applies to the whole day is a question for the signed wording.
+an SLA is judged on**.
 
 **Correcting the record.** Append a correction; never edit a table or a CSV. The next hourly run
 applies it and the mart follows on its next daily rebuild:

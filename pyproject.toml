@@ -41,6 +41,4 @@ line-length = 100
 src = ["src", "tests"]
 # marimo owns the formatting of dashboards/ — it rewrites those files on every save,
 # so linting them just means CI goes red the next time someone opens a notebook.
-# udms/pgf_monitor/ must stay byte-identical to what Artio has released: reformatting it would
-# re-release every hourly model for nothing.
-extend-exclude = ["dashboards/", "udms/pgf_monitor/"]
+extend-exclude = ["dashboards/"]

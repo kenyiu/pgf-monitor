@@ -10,7 +10,7 @@ The `/view` suffix matters — that URL is readable without an account, while th
 
 `propgf-kernel-public.py` is the notebook that model was built from. It still runs locally against the
 two `filecoin.filpgf_public.*` mart tables, but **editing it changes nothing on the live page**. The
-page model's source is not in this repo yet.
+page model is edited in Artio.
 
 ## Two notebooks were retired on 2026-09-14
 
