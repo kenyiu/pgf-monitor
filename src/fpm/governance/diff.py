@@ -2,8 +2,7 @@
 
 The field set is NOT enumerated here: it is walked off the models and classified in
 fpm.governance.fields, so a field the models grow cannot quietly fall out of the diff — which is
-how `team`, `kernel_function` and `source.data_selector` went uncompared. Anything the diff emits
-is also what selects functions for the live dry-run, so the two boundaries cannot drift apart.
+how `team`, `kernel_function` and `source.data_selector` went uncompared.
 """
 
 from __future__ import annotations

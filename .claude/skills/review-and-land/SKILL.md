@@ -106,8 +106,8 @@ recoverable past, which do not, and why — update it rather than rediscovering 
 ## PR review (manifest changes)
 
 Static gate output → goalpost report (`MATERIAL`/`loosened` lines need committee eyes)
-→ if sound, the committee applies the `dry-run-ok` label for the live pre-merge fetch →
-CODEOWNERS approval. A material or loosened goalpost does NOT fail the gate — it is reported and
+→ if sound, CODEOWNERS approval and merge → check the function's first hourly reading in
+`filecoin.pgf_monitor.pgf_monitor_readings_all`, and void a bad day with `scripts/corrections.py`. A material or loosened goalpost does NOT fail the gate — it is reported and
 the job exits 0, because that call belongs to the committee. Red means schema, kernel slot,
 transform SQL or allowlist. New allowlist hosts must land in an EARLIER PR
-than the metric that uses them: both gates read the allowlist from the base branch.
+than the metric that uses them: the gate reads the allowlist from the base branch.

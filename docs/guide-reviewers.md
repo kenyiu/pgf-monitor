@@ -77,17 +77,15 @@ ORDER BY team, function_id;
    committee, not a rule violation for CI to block. The gate goes red only on things no
    committee vote can make safe — schema errors, a kernel slot that doesn't match, transform SQL outside the single-SELECT guard, or a host that
    isn't on the allowlist.
-2. If the entry looks right, apply the **`dry-run-ok` label**: the live dry-run
-   fetches the measurement code released in Artio (`pgf_monitor_readings`), runs it once on the CI runner and posts the
-   observed value. It creates nothing on Artio. If the entry declares an `auth.secret_ref`, the
-   label also sends that token to the declared host, so check the host first.
-   A FAILED run blocks merge — this is what catches "works on my machine" sources.
+2. If the entry looks right, merge. If it declares an `auth.secret_ref`, check the host first: the
+   token is sent to it. After merge, check the function's first hourly reading in Artio
+   (`filecoin.pgf_monitor.pgf_monitor_readings_all`), and void a bad day with
+   `scripts/corrections.py`.
 3. Host additions to `registry/_allowlist.txt` must land in an **earlier** PR than the
-   manifest that uses them. Both `validate.yml` and `dry-run.yml` read the allowlist from the
-   BASE branch, never the PR head, so a host added in the same PR is not yet trusted when its
-   metric is checked: the static gate reports `base_url host not on allowlist` and the live
-   dry-run cannot prove the metric at all. Approve the host PR first (approving it approves the
-   egress), then the metric PR.
+   manifest that uses them. `validate.yml` reads the allowlist from the BASE branch, never the PR
+   head, so a host added in the same PR is not yet trusted when its metric is checked: the static
+   gate reports `base_url host not on allowlist`. Approve the host PR first (approving it approves
+   the egress), then the metric PR.
 4. CODEOWNERS enforces that the team's own maintainers sign off on their file.
 
 ## 4b. The time series
@@ -160,7 +158,7 @@ source:
       )
 ```
 
-**Why this is committee-only.** The dry run's `OSO_API_KEY` is org-scoped: it can read
+**Why this is committee-only.** The provisioning `OSO_API_KEY` is org-scoped: it can read
 `filpgf_private.*` and `funding_model_static.applicant_identity`. Unrestricted warehouse SQL in a
 community PR could therefore lift applicant identity into a PUBLIC observation value — the same
 objection that ruled out the Python-UDM escape hatch. So the guard mirrors the `raw` binding: one
@@ -169,7 +167,7 @@ SELECT, one scalar projection, and every table reference **fully qualified** and
 
 Two rules when allowlisting a table:
 
-1. **It lands in an earlier PR than the metric.** `validate.yml` and `dry-run.yml` read the list
+1. **It lands in an earlier PR than the metric.** `validate.yml` reads the list
    from the BASE branch, never the PR head — exactly as with `_allowlist.txt` hosts.
 2. **Prefer a table whose upstream is public.** Every http-json metric can be re-derived by an
    outside reader; a warehouse read breaks that unless the source data is public too. The two
@@ -178,12 +176,7 @@ Two rules when allowlisting a table:
 Worth saying out loud when you adopt one: the reading is now **ours, not the team's**. It depends
 on OSO's own ingestion cron rather than an endpoint the recipient controls, so a gap in our
 pipeline looks like a gap in their metric and needs the same treatment as the 2026-08-22/23
-outage. The `dry-run-ok` label proves it end to end before merging; to do the same from a checkout
-(needs `OSO_API_KEY`):
-
-```bash
-uv run python -m scripts.dry_run_pr registry/<team>.yaml     # every function in the file; add --base to narrow
-```
+outage. Check its first hourly reading after merge.
 
 ## Trust properties worth knowing
 

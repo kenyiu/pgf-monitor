@@ -18,7 +18,6 @@ from fpm.domain import (
 )
 from fpm.dossier import ReviewDossier
 from fpm.synthesize import SynthesisOutput
-from scripts import dry_run_pr
 
 _WIN = MeasurementWindow(
     start=datetime(2026, 6, 1, tzinfo=timezone.utc), end=datetime(2026, 7, 1, tzinfo=timezone.utc)
@@ -112,65 +111,3 @@ def _make_bundle(
 @pytest.fixture
 def sample_bundle():
     return _make_bundle
-
-
-TEMPLATE = """
-import yaml
-
-parse_yaml = yaml.safe_load
-
-
-async def _registry(context, token):
-    raise AssertionError("the dry run must not read main")
-
-
-async def pgf_monitor_readings(context):
-    token = await context.secret("GH_API_TOKEN")
-    _, files = await _registry(context, token)
-    hosts = files["_allowlist.txt"].split()
-    rows = []
-    for fn in parse_yaml(files["head.yaml"])["functions"]:
-        source, value, error = fn["source"], None, None
-        ref = (source.get("auth") or {}).get("secret_ref")
-        other = await context.secret("BERYX_API_TOKEN")
-        if ref != "BERYX_API_TOKEN" and other:
-            error = "undeclared secret leaked"
-        elif source.get("kind") == "oso-sql":
-            frame = await (await context.query(source["sql"])).as_pd()
-            value = float(frame.iat[0, 0])
-        elif source["base_url"].split("//")[1] not in hosts:
-            error = "host not allowed"
-        else:
-            if ref:
-                await context.secret(ref)
-            res = await context.fetch(source["base_url"] + source["query"])
-            if res.status != 200:
-                error = f"fetch failed: HTTP {res.status}"
-            elif "transform" in fn:
-                frame = await (await context.query(fn["transform"]["sql"])).as_pd()
-                value = float(frame.iat[0, 0])
-            else:
-                value = float(yaml.safe_load(res.text())[-1]["tvl"])
-        rows.append({"function_id": fn["function_id"], "value": value, "error": error,
-                     "status": "ok" if error is None else "error"})
-    return rows
-"""
-
-
-@pytest.fixture
-def artio(monkeypatch):
-    class Artio:
-        code = TEMPLATE
-        fetched = 0
-
-    state = Artio()
-
-    def gql(query, variables):
-        state.fetched += 1
-        assert variables["w"]["name"] == {"eq": "pgf_monitor_readings"}
-        assert variables["w"]["dataset_id"] == {"eq": dry_run_pr.DATASET_ID}
-        release = {"revision": {"code": state.code}} if state.code else None
-        return {"dataModels": {"edges": [{"node": {"latestRelease": release}}]}}
-
-    monkeypatch.setattr(dry_run_pr, "_gql", gql)
-    return state

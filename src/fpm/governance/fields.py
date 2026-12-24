@@ -3,8 +3,7 @@
 The diff used to hand-enumerate the fields it compared. Three fields the models grew were
 therefore never compared: `team`, `kernel_function` and `source.data_selector`. The last is the
 dangerous one: it selects which part of a JSON response dlt reads, so changing it changes the
-measured value — and since the live dry-run only exercises functions the diff calls changed, a
-`data_selector`-only PR could move a goalpost with neither a warning nor live proof.
+measured value, so a `data_selector`-only PR could move a goalpost with no warning.
 
 So the field set is walked off the pydantic models instead of typed out, every path is classified
 here, and `tests/test_governance_fields.py` fails if the models grow a field this map does not
@@ -13,7 +12,7 @@ mention. New fields fail CLOSED: `bucket_for` treats anything unknown as materia
 `material` vs `trivial` is a narrow judgment: trivial means a change provably cannot alter what
 is measured, how the resulting number should be read, or who is accountable for it. Everything
 else is material. Note that trivial fields are still DIFFED — they just do not raise a goalpost
-flag — so they still select their function for a live dry-run.
+flag.
 """
 
 from __future__ import annotations
@@ -49,7 +48,7 @@ FIELD_BUCKETS: dict[str, Bucket] = {
     "repos": "material",
     # --- the commitment
     # Prose restating the SLA. Does not change the number or the bar; a wording fix should not
-    # read as a moved goalpost. Still diffed, so it still triggers a dry-run.
+    # read as a moved goalpost. Still diffed.
     "sla.statement": "trivial",
     "sla.metric": "material",
     "sla.threshold_op": "material",

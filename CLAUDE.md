@@ -15,7 +15,6 @@ uv run python scripts/validate_draft.py --all          # drafts: schema+kernel+S
 uv run python -m scripts.validate_pr registry/<team>.yaml   # the PR gate, locally
 uv run python scripts/promote_draft.py registry/drafts/<team>.yaml --add-allowlist
 uv run fpm review <team> [--store DIR] [--dev-auto-approve] [--live --live-oso] [--as-of DATE]  # judges the PUBLISHED reading; fetches nothing
-uv run python -m scripts.dry_run_pr registry/<team>.yaml [--base OLD]   # run the Artio template here, live, writing nothing
 uv run fpm report <team> --link URL [--intent "..."] [--out FILE]   # draft an entry from a URL
 uv run fpm land --store DIR --oso-org UUID [--public-name N --private-name N]
 uv run fpm contract <team> [--facts FILE] [--out FILE]   # render a grant contract from manifest + contracts/<team>.facts.yaml
@@ -66,17 +65,14 @@ the community use): `query-gtm-pipeline` (sales pipeline: `gtm_pipeline_by_stage
   Statements carry a staleness floor (`date > :now - INTERVAL '4'
   DAY`) so a broken order reads `indeterminate`, not a frozen number.
 - New source hosts require a `registry/_allowlist.txt` addition, and it must land in an EARLIER PR
-  than the manifest that uses it -- not the same one. `validate.yml` and `dry-run.yml` both read the
-  allowlist from the BASE branch, never the PR head, so a host added in the same PR is not yet
-  trusted when its metric is checked: the live dry-run reports `egress not allowed (host ... is not
-  on the provisioning allowlist)` and the host cannot be proven at all. Land the host first, then
-  the metric.
+  than the manifest that uses it -- not the same one. `validate.yml` reads the allowlist from the
+  BASE branch, never the PR head, so a host added in the same PR is not yet trusted when its metric
+  is checked. Land the host first, then the metric.
 - Any field added to `Manifest`/`FunctionSpec` MUST be classified in
   `src/fpm/governance/fields.py::FIELD_BUCKETS` — `tests/test_governance_fields.py` fails
-  otherwise. That one map is what the goalpost diff compares AND what selects functions for the
-  live dry-run, so an unclassified field would silently escape both. `trivial` means a change
-  provably cannot alter what is measured, how the number is read, or who is accountable; the
-  default is `material`.
+  otherwise. That one map is what the goalpost diff compares, so an unclassified field would
+  silently escape it. `trivial` means a change provably cannot alter what is measured, how the number
+  is read, or who is accountable; the default is `material`.
 - Thresholds are human commitments: the report drafter deliberately omits them; drafts
   mark ours `PLACEHOLDER`. Don't invent tight thresholds without probe evidence.
 - Secrets never enter the repo; live smokes read `OSO_API_KEY` from the environment.
@@ -127,8 +123,8 @@ the community use): `query-gtm-pipeline` (sales pipeline: `gtm_pipeline_by_stage
   - Model names: lower case, each character outside `a-z0-9` becomes `_`. A name over 63 characters is
     cut to 56 and gets `_` plus the first 6 hex characters of sha256(`<team>/<function_id>`). Renaming a
     `team` or `function_id` starts a new table and orphans the history.
-  - `pgf_monitor_readings` is the template the per-function models are copies of, and the PR dry run
-    executes its released code. Change it together with them.
+  - `pgf_monitor_readings` is the template the per-function models are copies of. Change it together
+    with them.
 - **The published reading is the good hourly one nearest 05:23 UTC, method `oso-hourly`, and that is
   what an SLA is scored on** (Carl, 2026-12-21, until the signed wording is checked against a whole-day
   basis). Compliance is NOT stored: it is derived at render from the reading and
@@ -158,9 +154,8 @@ the community use): `query-gtm-pipeline` (sales pipeline: `gtm_pipeline_by_stage
   declares that name and reads it at run time. The environment holds `GH_API_TOKEN` and
   `BERYX_API_TOKEN`; a new `secret_ref` needs `addSecret` there first AND the Artio
   maintainers to declare it in the model and in `pgf_monitor_readings`, or both refuse it. The repo holds only the name.
-- **Rotating a token = `updateSecretValue` on that environment secret**, plus the GitHub Actions secret
-  of the same name, which the PR dry run uses. The Beryx token is a JWT that expires about every two
-  months (current one 2027-02-12).
+- **Rotating a token = `updateSecretValue` on that environment secret.** The Beryx token is a JWT that
+  expires about every two months (current one 2027-02-12).
 - **Python on the platform stays structurally guarded.** The hourly models only fetch the declared host,
   bind one `raw` table and run one SELECT; the arithmetic lives in `registry/`, so
   `registry/<team>.yaml` remains the complete answer to how a metric is computed. Arbitrary per-metric
@@ -168,8 +163,8 @@ the community use): `query-gtm-pipeline` (sales pipeline: `gtm_pipeline_by_stage
   lands ProbeLab's chart (JSON embedded in an htmx fragment) unchanged in a public table, and the
   metric is allowlisted `oso-sql` over it. A second needs the same shape (parse-only, public upstream,
   public table) or a new decision.
-- **Applying `dry-run-ok` sends the declared secret to the declared host** from the CI runner. Several
-  allowlisted hosts are run by funded teams, so check that a PR has not paired a token with the wrong one.
+- **A `secret_ref` sends that token to the declared host.** Several allowlisted hosts are run by funded
+  teams, so check that a PR has not paired a token with the wrong one.
 - `fpm review` team name = `registry/<name>.yaml` filename stem.
 - Trino timestamp literals: `'YYYY-MM-DD HH:MM:SS'` (space, no T, no offset).
 - A manifest may omit `sla.threshold` entirely — that is "measured, not scored", and it is the

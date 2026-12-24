@@ -144,13 +144,12 @@ What happens on the PR:
    transform validation, kernel conformance, and a **goalpost report** — any loosening
    of an existing SLA (threshold, cadence, source swap) is classified and surfaced to
    reviewers. Changing goalposts isn't forbidden; doing it quietly is.
-2. **live-dry-run** (committee applies the `dry-run-ok` label): runs the measurement code released in
-   Artio over your metric once against the real source and posts the observed value — proving the entry works
-   before merge.
-3. **CODEOWNERS review** and merge. A changed query or threshold needs nothing else: the models read
+2. **CODEOWNERS review** and merge. A changed query or threshold needs nothing else: the models read
    `registry/` from main every hour. A new function, host or secret is measured only after the Artio
    maintainers create or update its model. It is then polled hourly and published daily on the
    public dashboard.
+3. **First reading**: the committee checks your function's first hourly reading in
+   `filecoin.pgf_monitor.pgf_monitor_readings_all`, and voids a bad day with `scripts/corrections.py`.
 
 ## Changing your SLA later
 

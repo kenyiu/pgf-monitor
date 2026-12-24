@@ -32,7 +32,7 @@ def iter_manifests(team: str | None):
 
 # Some hosts (filfox /overview) 403 the default python-requests UA while accepting any
 # other. Probe with an honest project UA; if an entry still fails, the OSO pipeline
-# (dlt, requests-based UA) may hit the same wall — that's dry-run-gate material.
+# (dlt, requests-based UA) may hit the same wall — check that before merge.
 HEADERS = {"User-Agent": "fpm-monitor/1.0 (+github.com/filecoin-project/pgf-monitor)"}
 
 

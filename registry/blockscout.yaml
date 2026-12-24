@@ -102,8 +102,8 @@ functions:
   # accrue in data/observations.csv, then take the real distribution to the team and ask.
   #
   # COLUMN NAMES ARE UNPROVEN OFFLINE: the fixture adapter reads a canned `value` and never runs
-  # transform SQL, so dlt's flattening of these nested objects is only exercised by the live
-  # dry-run. Needs the `dry-run-ok` label before merge.
+  # transform SQL, so dlt's flattening of these nested objects is only exercised by a live
+  # reading.
   - function_id: mainnet-explorer-indexer-lag
     kernel_id: mainnet-explorer
     origin: oso

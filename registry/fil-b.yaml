@@ -42,7 +42,7 @@ functions:
   #   {total_count, incomplete_results, items:[...]}; data_selector "$" lands it as one row so
   #   extract reads total_count off the parent, and the nested `items` array stays in an
   #   unreachable child table we do not need.
-  # AUTH: GH_API_TOKEN, like every other api.github.com source here. The live dry-run passed this
+  # AUTH: GH_API_TOKEN, like every other api.github.com source here. A live read passes this
   #   metric WITHOUT it, which is the trap: unauthenticated GitHub is 60 req/hour shared across
   #   every GitHub metric in the registry, so an unauthenticated addition 403s its neighbours
   #   rather than itself. Authenticated is 5000.

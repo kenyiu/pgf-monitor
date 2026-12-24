@@ -162,9 +162,9 @@ def manifest_from_raw(raw: object) -> Manifest:
         #
         # The static gates branch on `source.kind`; `measure` dispatches on `source.adapter`.
         # Left free to disagree, a function can declare kind http-json -- so validate_pr checks a
-        # host, an ingestion config and an extract, and dry_run_pr measures it through OsoAdapter
-        # and reports PASS -- while the nightly dispatches to OsoSqlAdapter and runs source.sql
-        # instead. The committee would approve and live-prove a derivation that never executes.
+        # host, an ingestion config and an extract -- while the nightly dispatches to
+        # OsoSqlAdapter and runs source.sql instead. The committee would approve a derivation
+        # that never executes.
         _kind = f.get("source", {}).get("kind", "fixture")
         _adapter = f.get("source", {}).get("adapter", "")
         if (_kind == "oso-sql") != (_adapter == "oso-sql"):

@@ -3,8 +3,7 @@
 The diff used to enumerate the fields it compared by hand, so three fields the models grew were
 never compared: `team`, `kernel_function` and `source.data_selector`. `data_selector` is the
 dangerous one — it decides which part of a JSON response is read, so changing it changes the
-measured value, and because the live dry-run only runs over functions the diff calls changed, a
-`data_selector`-only PR moved the goalposts with no warning and no live proof.
+measured value, so a `data_selector`-only PR moved the goalposts with no warning.
 """
 
 from __future__ import annotations
@@ -18,7 +17,6 @@ from fpm.governance.fields import (
     unclassified_field_paths,
 )
 from fpm.manifest import load_manifest
-from scripts.dry_run_pr import changed_function_ids
 
 FIXTURE = "tests/fixtures/chainsafe_oso.yaml"
 
@@ -37,7 +35,7 @@ def _with_function(**kw):
 
 def test_every_manifest_field_is_classified():
     """Fail closed: a field added to the models without a bucket breaks this test, rather than
-    silently dropping out of goalpost detection and out of dry-run selection."""
+    silently dropping out of goalpost detection."""
     missing = unclassified_field_paths()
     assert missing == set(), (
         f"unclassified manifest field(s): {sorted(missing)} — add each to "
@@ -88,18 +86,9 @@ def test_team_is_diffed():
     assert any(c.field_path == "team" for c in manifest_diff(m, m2))
 
 
-def test_a_team_change_marks_every_function_changed():
-    """`team` is part of the dataset name and of every observation and threshold row's key, so
-    renaming it re-points every measurement the manifest makes."""
-    m = load_manifest(FIXTURE)
-    m2 = m.model_copy(deep=True)
-    m2.team = "someone-else"
-    assert changed_function_ids(m, m2) == {f.function_id for f in m2.functions}
-
-
-def test_the_dry_run_selects_exactly_the_semantically_changed_functions():
+def test_the_diff_names_exactly_the_semantically_changed_functions():
     m, m2 = _with_function(**{"source.data_selector": "result.deeper"})
-    assert changed_function_ids(m, m2) == {m2.functions[0].function_id}
+    assert {c.function_id for c in manifest_diff(m, m2)} == {m2.functions[0].function_id}
 
 
 def test_changed_field_paths_reports_the_paths_that_differ():

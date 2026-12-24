@@ -90,7 +90,7 @@ def test_an_http_json_entry_may_still_not_omit_its_derivation():
 
 
 def test_source_sql_is_classified_as_material():
-    """An unclassified field would escape both the goalpost diff and the live dry-run."""
+    """An unclassified field would escape the goalpost diff."""
     from fpm.governance.fields import bucket_for, unclassified_field_paths
 
     assert bucket_for("source.sql") == "material"
@@ -107,7 +107,7 @@ def test_changing_the_sql_registers_as_a_changed_field():
 
 def test_kind_and_adapter_must_agree_or_the_gates_check_the_wrong_derivation():
     """The static gates branch on `kind`; `measure` dispatches on `adapter`. If they disagree the
-    committee approves and dry-runs an http-json fetch while the nightly runs source.sql."""
+    committee approves an http-json fetch while the nightly runs source.sql."""
     raw = _raw(
         kind="http-json",
         base_url="https://api.github.com",

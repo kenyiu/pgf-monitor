@@ -99,7 +99,8 @@ is public and auditable. To add or change a metric:
 
 1. Edit your team's manifest, or start a new one under `registry/drafts/<team>.yaml`.
 2. Validate it offline: `uv run python -m scripts.validate_pr registry/<team>.yaml`.
-3. Open a PR. CI runs the static gate; the committee can trigger a live dry-run before merge.
+3. Open a PR. CI runs the static gate; the committee reviews the result and merges, then checks the
+   function's first hourly reading in Artio.
 
 New source hosts need a line in [`registry/_allowlist.txt`](registry/_allowlist.txt), merged in an
 **earlier** PR than the metric that uses them — approving that PR approves the egress.
@@ -135,11 +136,11 @@ src/fpm/             review: published reading → evaluate → recommend → ad
 udms/                the ProbeLab ingestion model, deployed from main by CI
 data/                kernel_*.csv, derived from registry/ and read by Artio;
                        observations.csv + thresholds.csv, a frozen archive to 2026-12-15
-scripts/             validate_pr + dry_run_pr (the PR gates), deploy_udms,
+scripts/             validate_pr (the PR gate), deploy_udms,
                        corrections, validate_draft / promote_draft, offline demos
 dashboards/          propgf-kernel-public.py (marimo; uv sync --extra dashboards)
 docs/                guides (project · reviewer · governance · coverage · metric history)
-.github/workflows/   static gate on every PR + label-gated live dry-run + tests
+.github/workflows/   static gate on every PR + tests + model deploy
 ```
 
 ## Governance
@@ -147,8 +148,8 @@ docs/                guides (project · reviewer · governance · coverage · me
 `registry/` changes ride PRs. A **static gate** runs on every PR with no secrets: it checks
 the schema, kernel-taxonomy conformance, the source-host allowlist, and transform-SQL safety,
 and prints a **goalpost report** — a team can't quietly loosen an SLA, because every threshold
-change is classified and surfaced for review, including a threshold appearing or disappearing. The committee's `dry-run-ok` label triggers a
-**live dry-run** that runs the released Artio measurement code once against the real source and posts the observed value before merge.
+change is classified and surfaced for review, including a threshold appearing or disappearing. After merge, the committee checks the
+function's first hourly reading in `filecoin.pgf_monitor.pgf_monitor_readings_all`, and voids a bad day with `scripts/corrections.py`.
 CODEOWNERS keeps each team's file under its own maintainers, and the kernel taxonomy itself
 evolves by reviewed PR.
 
