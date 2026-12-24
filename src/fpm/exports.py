@@ -18,7 +18,7 @@ Both are DERIVED from `registry/` — regenerate, never hand-edit. `tests/test_e
 the committed CSVs disagree with the registry, which is what keeps the published tables honest.
 
 Deliberately NOT here:
-  * thresholds and compliance. The bar has its own time series (`fpm.thresholds`), and pass/fail is
+  * thresholds and compliance. The bar has its own time series (`pgf_sla_thresholds_daily` on Artio), and pass/fail is
     derived where it is rendered so a corrected bar re-judges history instead of leaving rows
     measured against a number nobody agreed to. A stored outcome column would be the one copy that
     goes stale.

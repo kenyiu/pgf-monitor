@@ -1,5 +1,11 @@
 # Where each metric's history comes from
 
+> **Since 2026-12-15 metrics are polled hourly on Artio**, and the published daily reading is the good
+> one nearest 05:23 UTC. "The nightly" below means that daily reading. `data/observations.csv` is a
+> frozen archive to that date. The recovery strategies this document names lived in
+> `scripts/observations.py`, which was removed with the nightly; read them at commit `84f6a8f`. A
+> recovered value is now written with `scripts/corrections.py backfill`.
+
 Two kinds of metric run through this system, and the difference matters more than it sounds.
 
 Some read a **dated list** at the source: releases, commits, snapshot listings, resolved incidents.
@@ -324,15 +330,13 @@ stating plainly, because they affect how the published series should be read:
   against itself, and never compares a backfilled row with the nightly rows on either side of it.
   A backfilled age row inserted between two nightlies is therefore checked by nobody unless you
   do it by hand, which is why the check above was run manually against both neighbours.
-- **A single sample stands for a whole day.** The nightly run takes one reading at roughly
-  05:30 UTC. For a gauge, that is a sample, not a summary: an endpoint down for six hours in the
+- **A single sample stands for a whole day.** The published reading is one taken at roughly
+  05:23 UTC; the other hourly readings stay in `filecoin.pgf_monitor`. For a gauge, that is a sample, not a summary: an endpoint down for six hours in the
   afternoon reads as healthy, and one down for ninety seconds at 05:30 reads as broken. Read a run
   of days rather than any single day. (Two metrics are exceptions — see the
   [appendix](#appendix--two-metrics-that-report-their-own-window).)
 
-Nothing in this system is scored today: every threshold has been withdrawn pending executed
-agreements, as [`docs/public-datasets.md`](public-datasets.md) records. When bars do return, a
-gauge metric's bar will have less history behind it than a dated-list metric's, simply because the
+About half the metrics carry a bar today. A gauge metric's bar has less history behind it than a dated-list metric's, simply because the
 history only starts when we start looking.
 
 ### Three where a related history exists, but it is a different measurement — 3 metrics
@@ -417,32 +421,22 @@ Two limits, stated up front so the plan is not read as more than it is:
   the same one-number-a-day into a different table. No pipeline can invent history a source never
   kept.
 
-## Why the readings live in git
+## Where the readings live
 
-A fair question from anyone auditing this system: why do readings live in CSV files in a public git
-repository rather than only in a data warehouse?
+On Artio, since 2026-12-15. Until then they were committed to `data/observations.csv` and
+`data/thresholds.csv`, for provenance: every reading arrived in an attributable commit. Hourly polling
+outgrew that. What replaces it:
 
-`data/observations.csv` and `data/thresholds.csv` are append-only tables with a merge key and
-last-wins semantics, materialized in git rather than in the warehouse. What that buys is
-provenance: every reading arrived in an attributable, timestamped commit; a correction is a visible
-commit rather than an in-place edit; and anyone can reconstruct what this system believed on any
-past date without asking us. For a monitor whose output informs funding decisions, that property is
-the point. (The nightly commits are made by the CI runner and are not cryptographically signed —
-what git gives here is attribution and an audit trail, not a signature.)
+- **Every hourly reading is kept** in `filecoin.pgf_monitor`, and carries the registry commit it was
+  measured against.
+- **Corrections are rows, not edits.** `pgf_monitor_records.corrections` and `threshold_corrections`
+  record who changed what, when and why; the raw reading underneath is untouched.
+- **What is measured, and against which bar, still changes only by reviewed PR** in this repo. The code
+  of the models that measure it lives in Artio.
 
-So the division we hold:
-
-- **Source facts accumulate in the warehouse** — the recomputable metrics above, where the record
-  belongs to the source and we are only mirroring it.
-- **Our own readings and the bar as it stood each day accumulate in git** — these are ours, and they
-  should be traceable to a commit.
-
-Adjudicated verdicts are a third thing and live in neither of those places; they are published to a
-separate warehouse table, as [`docs/public-datasets.md`](public-datasets.md) describes.
-
-Warehouse-side merge on a stable key is what the first half of that division needs. Moving the
-second half would be a change of provenance model rather than of performance, which is why it is not
-on the table here.
+The two CSVs stay as the record of what was believed up to that date. Adjudicated verdicts are a third
+thing, published to a separate warehouse table, as
+[`docs/public-datasets.md`](public-datasets.md) describes.
 
 ---
 

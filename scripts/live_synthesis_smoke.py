@@ -1,4 +1,4 @@
-"""Quarantined live SDK dry-run. Never imported by unit tests. Persists nothing.
+"""Quarantined live SDK smoke. Never imported by unit tests. Persists nothing.
 
 Usage: uv run python scripts/live_synthesis_smoke.py
 Requires ANTHROPIC credentials in the environment.

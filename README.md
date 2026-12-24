@@ -35,8 +35,12 @@ have none yet, which just means "monitored, not scored"). The pipeline fetches e
 source, evaluates against the threshold as it stood that day, and publishes the result.
 Every value comes from the source, not from self-reporting.
 
-Two append-only tables carry the history: `data/observations.csv` records what was
-measured, `data/thresholds.csv` records what was promised on that same day. Neither
+Collection runs hourly on [Artio](https://www.artio.so). The hourly and daily models live in the
+Artio dataset `filecoin.pgf_monitor` and are edited there; this repo holds the registry, which
+decides *what* is measured and *against which bar*. A changed query or threshold needs nothing
+else, because the models read `registry/` from main every hour. A new function, a new host or a new
+secret needs its Artio model created or updated by the Artio maintainers before it is measured. Two daily series
+carry the history: what was measured, and what was promised on that same day. Neither
 stores an outcome — the dashboard joins them at render time and derives
 pass/fail/unscored/indeterminate, so fixing a threshold fixes the judgment on every past
 reading instead of leaving it scored against a bar nobody agreed to.
@@ -95,10 +99,11 @@ is public and auditable. To add or change a metric:
 
 1. Edit your team's manifest, or start a new one under `registry/drafts/<team>.yaml`.
 2. Validate it offline: `uv run python -m scripts.validate_pr registry/<team>.yaml`.
-3. Open a PR. CI runs the static gate; the committee can trigger a live dry-run before merge.
+3. Open a PR. CI runs the static gate; the committee reviews the result and merges, then checks the
+   function's first hourly reading in Artio.
 
-New source hosts need a line in [`registry/_allowlist.txt`](registry/_allowlist.txt) in the
-same PR — approving the PR approves the egress.
+New source hosts need a line in [`registry/_allowlist.txt`](registry/_allowlist.txt), merged in an
+**earlier** PR than the metric that uses them — approving that PR approves the egress.
 
 ## Run it locally
 
@@ -127,13 +132,15 @@ registry/            the trust anchor (PR-governed, CI-gated)
   _schema.json         manifest schema      _allowlist.txt   approved source hosts
   <team>.yaml          adopted team manifests, running live
   drafts/<team>.yaml   staging for new proposals, created on demand
-src/fpm/             the pipeline: manifest → fetch → evaluate → recommend → adjudicate → land
-data/                observations.csv + thresholds.csv, the append-only time series
-                       (never hand-edited — written only through fpm.observations / fpm.thresholds)
-scripts/             validate_pr (the PR gate), validate_draft / promote_draft, offline demos
+src/fpm/             review: published reading → evaluate → recommend → adjudicate → land
+udms/                the ProbeLab ingestion model, deployed from main by CI
+data/                kernel_*.csv, derived from registry/ and read by Artio;
+                       observations.csv + thresholds.csv, a frozen archive to 2026-12-15
+scripts/             validate_pr (the PR gate), deploy_udms,
+                       corrections, validate_draft / promote_draft, offline demos
 dashboards/          propgf-kernel-public.py (marimo; uv sync --extra dashboards)
 docs/                guides (project · reviewer · governance · coverage · metric history)
-.github/workflows/   static gate on every PR + label-gated live dry-run + tests
+.github/workflows/   static gate on every PR + tests + model deploy
 ```
 
 ## Governance
@@ -141,8 +148,8 @@ docs/                guides (project · reviewer · governance · coverage · me
 `registry/` changes ride PRs. A **static gate** runs on every PR with no secrets: it checks
 the schema, kernel-taxonomy conformance, the source-host allowlist, and transform-SQL safety,
 and prints a **goalpost report** — a team can't quietly loosen an SLA, because every threshold
-change is classified and surfaced for review, including a threshold appearing or disappearing. The committee's `dry-run-ok` label triggers a
-**live dry-run** that provisions the source for real and posts the observed value before merge.
+change is classified and surfaced for review, including a threshold appearing or disappearing. After merge, the committee checks the
+function's first hourly reading in `filecoin.pgf_monitor.pgf_monitor_readings_all`, and voids a bad day with `scripts/corrections.py`.
 CODEOWNERS keeps each team's file under its own maintainers, and the kernel taxonomy itself
 evolves by reviewed PR.
 

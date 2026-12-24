@@ -33,7 +33,7 @@ def run_report(
     inference = inferrer.infer(intent, p)
     observed = observed_value(inference, p)
     yaml_block = draft_function_yaml(inference, intent, function_id)
-    warnings = validate_source(inference, team, allowlist, as_of)
+    warnings = validate_source(inference, allowlist)
     if inference.confidence == "low":
         warnings.append("low confidence: review the inferred field/reduce carefully")
     if observed is None:

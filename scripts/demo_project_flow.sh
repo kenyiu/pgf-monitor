@@ -39,4 +39,4 @@ step "5/5 The static PR gate over the promoted manifest (what CI will run on you
 uv run python -m scripts.validate_pr "$WORK/${TEAM}.yaml" --allowlist "$WORK/allowlist.txt"
 
 printf '\n\033[1;32mDone.\033[0m For real: promote without --out, git rm the draft, open the PR.\n'
-printf 'The committee applies the dry-run-ok label for the live pre-merge fetch.\n'
+printf 'After merge, the committee checks the first hourly reading in Artio.\n'

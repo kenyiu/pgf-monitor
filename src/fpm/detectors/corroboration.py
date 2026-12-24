@@ -10,7 +10,7 @@ from fpm.detectors.base import DetectorContract, DetectorRegistry
 from fpm.detectors.window import WindowDetector
 from fpm.domain import DetectorResult, Reading
 from fpm.manifest import FunctionSpec
-from fpm.oso.client import OsoIngestionClient
+from fpm.oso.client import WarehouseClient
 
 
 class CorroborationDetector:
@@ -23,7 +23,7 @@ class CorroborationDetector:
 
     def __init__(
         self,
-        client: OsoIngestionClient,
+        client: WarehouseClient,
         corroboration_sql: str,
         value_column: str,
         tolerance: float = 0.2,
@@ -67,7 +67,7 @@ class CorroborationDetector:
         )
 
 
-def build_detectors(oso_client: OsoIngestionClient | None = None) -> DetectorRegistry:
+def build_detectors(oso_client: WarehouseClient | None = None) -> DetectorRegistry:
     detectors = [WindowDetector()]
     if oso_client is not None:
         detectors.append(

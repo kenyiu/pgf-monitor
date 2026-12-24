@@ -1,4 +1,4 @@
-"""Static PR gate: schema + config-translation + base-ref egress + goalpost report.
+"""Static PR gate: schema + base-ref egress + goalpost report.
 
 Judgment lives here (tested); the workflow YAML is glue. Never fetches anything live.
 """
@@ -6,16 +6,13 @@ Judgment lives here (tested); the workflow YAML is glue. Never fetches anything 
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
 from pathlib import Path
 
-from fpm.domain import window_for
 from fpm.governance.allowlist import host_allowed, load_allowlist, load_sql_allowlist
 from fpm.governance.classify import classify
 from fpm.governance.diff import manifest_diff
 from fpm.kernel import conformance_error, load_kernel
 from fpm.manifest import Manifest, ManifestError, load_manifest
-from fpm.provision import build_ingestion_config
 from fpm.transform.validate import (
     TransformSqlError,
     validate_transform_sql,
@@ -28,7 +25,6 @@ def validate_manifest(
     base: Manifest | None,
     head: Manifest,
     allowlist: set[str],
-    as_of: datetime,
     sql_allowlist: set[str] | None = None,
 ) -> tuple[bool, str]:
     problems: list[str] = []
@@ -36,8 +32,7 @@ def validate_manifest(
         if fn.source.kind == "fixture":
             continue
         if fn.source.kind == "oso-sql":
-            # Nothing is fetched, so there is no host to check and no ingestion config to
-            # translate. The equivalent gate is the table allowlist, and like the host list it is
+            # Nothing is fetched, so there is no host to check. The equivalent gate is the table allowlist, and like the host list it is
             # read from the BASE ref -- a table added in this same PR is not yet trusted.
             try:
                 validate_warehouse_sql(fn.source.sql, sql_allowlist or set())
@@ -49,10 +44,6 @@ def validate_manifest(
                 f"{fn.function_id}: base_url host not on allowlist ({fn.source.base_url})"
             )
             continue
-        try:
-            build_ingestion_config(fn, window_for(fn.sla.cadence, as_of), head.team)
-        except Exception as exc:  # translation must succeed
-            problems.append(f"{fn.function_id}: config translation failed ({exc})")
         if fn.transform is not None:
             try:
                 validate_transform_sql(fn.transform.sql)
@@ -98,14 +89,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--base", default="", help="path to the base manifest (empty for a new file)")
     ap.add_argument("--allowlist", default="registry/_allowlist.txt")
     ap.add_argument("--sql-allowlist", default="registry/_sql_allowlist.txt")
-    ap.add_argument("--as-of", default="2026-07-01")
     ap.add_argument(
         "--summary",
         default="",
         help="path to write the markdown summary (e.g. $GITHUB_STEP_SUMMARY)",
     )
     args = ap.parse_args(argv)
-    as_of = datetime.fromisoformat(args.as_of).replace(tzinfo=timezone.utc)
     allowlist = load_allowlist(args.allowlist)
     # Missing is treated as empty, not as permissive: a checkout whose base predates this
     # file must reject every warehouse table rather than accept every one.
@@ -133,7 +122,7 @@ def main(argv: list[str] | None = None) -> int:
                         "Head is validated in full; the before/after comparison is unavailable "
                         "and every function should be read as new.\n\n"
                     )
-            ok, md = validate_manifest(base, head, allowlist, as_of, sql_allowlist)
+            ok, md = validate_manifest(base, head, allowlist, sql_allowlist)
             md = base_note + md
     except ManifestError as exc:
         md = f"### Validation failed\n\nschema error: {exc}"

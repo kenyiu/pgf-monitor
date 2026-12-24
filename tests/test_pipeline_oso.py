@@ -2,17 +2,24 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from fpm.domain import ApprovalDecision
-from fpm.oso.client import FakeOsoClient
+from fpm.oso.client import FakeWarehouseClient
 from fpm.pipeline import run_review
 from fpm.store import JsonlRecordStore
 from fpm.synthesize import FakeReviewSynthesizer
 
 AS_OF = datetime(2026, 7, 1, tzinfo=timezone.utc)
-ROWS = [{"date": 300, "tvl": 3_900_000, "_dlt_load_id": "L", "_dlt_id": "a"}]
+ROWS = [
+    {
+        "observed_at": "2026-07-01",
+        "observed_value": 3_900_000,
+        "method": "oso-hourly",
+        "note": None,
+    }
+]
 
 
 def test_oso_manifest_end_to_end(tmp_path):
-    client = FakeOsoClient(run_status="SUCCESS", query_rows=ROWS)
+    client = FakeWarehouseClient(query_rows=ROWS)
     store = JsonlRecordStore(tmp_path)
     bundles = run_review(
         manifest_path="tests/fixtures/chainsafe_oso.yaml",
@@ -22,8 +29,6 @@ def test_oso_manifest_end_to_end(tmp_path):
         decide=lambda r: ApprovalDecision(action="approve", approver="carl"),
         as_of=AS_OF,
         oso_client=client,
-        org_id="org",
-        allowlist={"api.llama.fi"},
     )
     assert len(bundles) == 1
     rec = bundles[0].recommendation

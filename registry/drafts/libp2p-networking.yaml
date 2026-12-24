@@ -75,7 +75,7 @@ functions:
     source:
       adapter: oso
       # CAVEAT: mainnet filfox intermittently 403s the default python-requests UA under
-      # burst load. Verify at dry-run time.
+      # burst load. Verify before merge.
       kind: http-json
       base_url: "https://filfox.info"
       endpoint: "https://filfox.info/api/v1/tipset/recent"

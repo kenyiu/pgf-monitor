@@ -8,9 +8,9 @@
 # is the structural guard, exactly as the `raw` binding is for an http-json transform.
 #
 # Two rules when adding one:
-#   1. It must land in an EARLIER pull request than the metric that reads it. validate.yml and
-#      dry-run.yml read this file from the BASE branch, never the PR head, so a table added in the
-#      same PR is not yet trusted when its metric is checked.
+#   1. It must land in an EARLIER pull request than the metric that reads it. validate.yml reads
+#      this file from the BASE branch, never the PR head, so a table added in the same PR is not
+#      yet trusted when its metric is checked.
 #   2. Prefer a table whose UPSTREAM is itself public. Every http-json metric can be re-derived by
 #      any outside reader from a public endpoint; a warehouse read breaks that unless the source
 #      data is public too. Both fdp_raw tables below come from Filecoin Data Portal's public

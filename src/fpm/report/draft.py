@@ -1,13 +1,8 @@
-"""Assemble the drafted manifest function (threshold omitted) and validate its source."""
+"""Assemble the drafted manifest function (threshold omitted) and check its source host."""
 
 from __future__ import annotations
 
-from datetime import datetime
-
-from fpm.domain import window_for
 from fpm.governance.allowlist import host_allowed
-from fpm.manifest import ExtractSpec, FunctionSpec, SlaSpec, SourceSpec
-from fpm.provision import build_ingestion_config
 from fpm.report.infer import InferenceOutput
 
 _TODO = "      # TODO(committee): set threshold {op, value} - required before this passes the validate gate"
@@ -55,41 +50,8 @@ def draft_function_yaml(inference: InferenceOutput, intent: str, function_id: st
     )
 
 
-def validate_source(
-    inference: InferenceOutput, team: str, allowlist: set[str], as_of: datetime
-) -> list[str]:
+def validate_source(inference: InferenceOutput, allowlist: set[str]) -> list[str]:
     warnings: list[str] = []
     if not host_allowed(inference.base_url, allowlist):
         warnings.append(f"base_url host is not on the committee allowlist: {inference.base_url}")
-    fn = FunctionSpec(
-        function_id="_draft",
-        tier="important",
-        sla=SlaSpec(
-            statement="draft",
-            metric=inference.metric,
-            threshold_op=">=",
-            threshold_value=0.0,
-            cadence=inference.cadence or "monthly",
-        ),
-        source=SourceSpec(
-            adapter="oso",
-            kind=inference.kind,
-            base_url=inference.base_url,
-            endpoint=inference.endpoint,
-            query=inference.query,
-            extract=ExtractSpec(
-                path=inference.extract.path,
-                column=inference.extract.column,
-                cast=inference.extract.cast,
-                reduce=inference.extract.reduce,
-                timestamp_column=inference.extract.timestamp_column,
-                derive=inference.extract.derive,
-                column2=inference.extract.column2,
-            ),
-        ),
-    )
-    try:
-        build_ingestion_config(fn, window_for(fn.sla.cadence, as_of), team)
-    except Exception as exc:  # translation must succeed
-        warnings.append(f"source does not translate to an OSO ingestion config: {exc}")
     return warnings

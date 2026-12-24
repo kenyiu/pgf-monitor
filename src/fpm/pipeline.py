@@ -19,17 +19,12 @@ from fpm.domain import (
 from fpm.dossier import assemble_dossier
 from fpm.gate import admissible_evidence_hashes, validate_recommendation
 from fpm.manifest import load_manifest
-from fpm.observe import error_reading, measure
+from fpm.measure import measure
 from fpm.store import RecordStore, human_adjudicate
 from fpm.synthesize import ReviewSynthesizer
 
 PIPELINE_VERSION = "0.1.0"
 RUBRIC_VERSION = "0.1.0"
-
-
-# Kept as an import alias: the reading-construction detail moved to fpm.observe, where the
-# scheduled path needs it too, but tests and callers still reach for it here.
-_error_reading = error_reading
 
 
 def run_review(
@@ -41,20 +36,9 @@ def run_review(
     as_of: datetime,
     manifest_commit_sha: str = "uncommitted",
     oso_client=None,
-    org_id: str = "",
-    allowlist: set[str] | None = None,
-    poll_sleep: float = 0.0,
-    sql_allowlist: set[str] | None = None,
 ) -> list[ReviewBundle]:
     manifest = load_manifest(manifest_path)
-    adapters = build_adapters(
-        fixtures_dir,
-        oso_client=oso_client,
-        org_id=org_id,
-        allowlist=allowlist,
-        poll_sleep=poll_sleep,
-        sql_allowlist=sql_allowlist,
-    )
+    adapters = build_adapters(fixtures_dir, oso_client=oso_client)
     detectors = build_detectors(oso_client)
     persisted: list[ReviewBundle] = []
 

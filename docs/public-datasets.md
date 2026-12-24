@@ -39,10 +39,10 @@ Neither a threshold nor a verdict can be *derived* from a reading: a bar is a pr
 is a human judgment. The bar is joined in upstream, so it arrives on the row. Adjudicated verdicts
 are not in the mart at all — they live in `filecoin.filpgf_sla_verdicts.filpgf_sla_verdicts`.
 
-The landing tables this repo republishes nightly — `filpgf_kernel_functions`,
-`filpgf_kernel_metrics`, `filpgf_sla_observations` and `filpgf_sla_thresholds`, each
-`filecoin.<name>.<name>` — are public too, but they are the mart's inputs: unjoined, and keyed only
-on `(team, function_id, metric)`. Query them only if you are rebuilding the mart.
+The mart's inputs are not a public surface: `filecoin.pgf_monitor.*` holds the hourly readings and the
+daily series they are reduced to. The older landing tables (`filpgf_kernel_functions`,
+`filpgf_kernel_metrics`, `filpgf_sla_observations`, `filpgf_sla_thresholds`) stopped being updated on
+2026-12-15. Do not build on them.
 
 ## The join
 
@@ -93,10 +93,8 @@ commitments, and none of these is a commitment. The decision, class by class:
 
 The set is closed: 24 triples, 1,269 rows, the last dated 2026-08-24.
 
-**Nothing new can join them.** `fpm.observations.append_observations` refuses a triple the
-registry does not declare, and `tests/test_observations_declared.py` fails on any undeclared
-reading dated after 2026-08-24 — which catches the backfill path too, since that one writes
-through `merge` and never sees the guard.
+**Nothing new can join them.** Collection only measures what the registry declares, and
+`scripts/corrections.py` refuses a triple it does not find there.
 
 ## What each column is for
 
@@ -152,7 +150,8 @@ On every row of `kernel_timeseries_metrics_by_project`:
   for a missing value.
 - **`project_display_name`** — the payee's display name where OSSD has one, null otherwise. Render
   this rather than `team`; `team` is our filename stem, not what anyone calls themselves.
-- **`method`** — how that day's reading was taken: `nightly` (the unattended run), `live-review`
+- **`method`** — how that day's reading was taken: `oso-hourly` (since 2026-12-16: the good hourly
+  reading nearest 05:23 UTC), `nightly` (the once-a-day run before that), `live-review`
   (taken during a review), `backfill:<host>` where the source's own history was reconstructed
   after the fact, or `backfill:oso-warehouse` — the one value that is not a host — where the
   metric reads a dated table already in the OSO warehouse and its history was rebuilt by
@@ -182,7 +181,8 @@ On every row of `kernel_timeseries_metrics_by_project`:
   from a night a source went dark. If you are computing availability from these tables, hard-code
   these three dates as exclusions.
 - **`threshold_source`** — `signed-appendix` when the bar was read out of a signed appendix,
-  `provisional` otherwise. Every row is `provisional` today, and every `threshold_op` is null.
+  `provisional` otherwise. `threshold_op` is null where no bar was agreed for that day,
+  which is still true of about half the metrics.
 - **`time_interval`** — always `daily`, for shape-compatibility with the sibling
   `timeseries_metrics_by_project`.
 
@@ -258,11 +258,11 @@ is a breach, and neither should render as one.
 
 ## Regenerating
 
-This repo owns the landing tables:
+This repo owns what is measured. The hourly and daily models live in the Artio dataset
+`filecoin.pgf_monitor` and are edited there. The two structural tables are derived from `registry/`:
 
 ```bash
-uv run python -m scripts.exports write                       # CSVs from registry/
-uv run python -m scripts.exports upload --oso-org <uuid>     # regenerate, then republish both
+uv run python -m scripts.exports write     # CSVs from registry/; Artio reads them from main hourly
 ```
 
 `data/kernel_functions.csv` and `data/kernel_metrics.csv` are derived — never hand-edit them.
@@ -272,5 +272,5 @@ change that forgets to regenerate cannot merge.
 The mart on top is `insights-private/projects/filecoin/models/` — four `staging__filpgf__*`
 models, two `registry_kernel_*` entities, `metrics_filpgf_sla`, and the two `filpgf_public`
 marts. Deploy with that repo's `scripts/deploy_models.py`, layer by layer in DAG order. Every
-model runs `@daily` on its own, so a registry change reaches the mart within a day of the nightly
-republish without anyone doing anything.
+model runs `@daily` on its own, so a registry change reaches the mart within a day of merging
+without anyone doing anything.

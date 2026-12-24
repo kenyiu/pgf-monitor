@@ -98,7 +98,11 @@ you need no credentials to author and validate a manifest.
    git rm registry/drafts/<team>.yaml
    ```
    Then branch, commit (`feat(registry): <team> ...`), `gh pr create`. Tell the user
-   the committee must apply the `dry-run-ok` label for the live pre-merge check.
+   the committee checks the function's first hourly reading in
+   `filecoin.pgf_monitor.pgf_monitor_readings_all` after merge.
+   A changed query or threshold needs nothing else after merge: the Artio models read `registry/`
+   from main every hour. A NEW function, host or secret is measured only after the Artio
+   maintainers create or update its model in `filecoin.pgf_monitor`; say so in the PR.
 
 ## Unmeasurable work
 

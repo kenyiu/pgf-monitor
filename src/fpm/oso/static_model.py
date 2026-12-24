@@ -1,7 +1,6 @@
 """Live OSO Static Model client. Quarantined: never imported by unit tests.
 
-Mirrors GraphqlOsoClient (see graphql_client.py): same `_gql` POST-with-bearer-auth helper, same
-bounded-poll pattern for run requests. Mutation names, input shapes, and response field accessors
+Used by `fpm land` and `scripts/corrections.py`. Mutation names, input shapes, and response field accessors
 are confirmed against the live api.oso.xyz endpoint via scripts/live_land_smoke.py.
 """
 
@@ -83,8 +82,6 @@ class GraphqlStaticModelClient:
                 }
             },
         )
-        # ASSUMPTION (mirrors GraphqlOsoClient.create_dataset): response is
-        # createDataset.dataset.id. Confirmed live.
         return d["createDataset"]["dataset"]["id"]
 
     def ensure_static_model(self, org_id: str, dataset_id: str, name: str) -> str:
@@ -146,27 +143,19 @@ class GraphqlStaticModelClient:
                 out.append(RunInfo(run_id=n["id"], status=n["status"], logs_url=n.get("logsUrl")))
         return out
 
-    def run_static_model(self, dataset_id: str, static_model_id: str, upload_id: str) -> None:
-        # OSO finished migrating this mutation to run groups on 2026-08-27, five days after it did
-        # the same to `createDataIngestionRunRequest` (see graphql_client.trigger_run): the payload
-        # is now `CreateRunGroupPayload`, which has no `run` field, so the old selection failed
-        # GraphQL validation with a bare 400. That killed the republish half of every `observe`
-        # night from 08-27 to 08-30 -- readings kept landing in the CSVs, but the warehouse, the
-        # public mart and both dashboards froze at 2026-08-25.
-        #
-        # Because thresholds republish FIRST, this one raise also skipped the observations
-        # republish, the structural exports, AND the "did the night collect anything" assertion
-        # added after the 08-22 incident. Keep the raise below: a republish that quietly no-ops is
-        # the failure this system has now been bitten by twice.
-        #
-        # The INPUT changed in the same migration, and independently: CreateStaticModelRunRequestInput
-        # now requires BOTH `datasetId` and `staticModelId` (introspected live 2026-08-31). Fixing
-        # only the payload selection still 400s, with the same bare HTTPError, because `_gql` raises
-        # on status before it can surface the GraphQL message.
+    def run_static_model(
+        self,
+        dataset_id: str,
+        static_model_id: str,
+        upload_id: str,
+        write_disposition: str = "REPLACE",
+    ) -> None:
+        # The payload is `CreateRunGroupPayload`: it has no `run` field, and selecting one fails with
+        # a bare 400. The input needs `datasetId` and `staticModelId`. A write that quietly no-ops
+        # froze the public tables twice in 2026, so every failure below raises.
         #
         # A third required field arrived 2026-10-16: `uploadId`, naming which upload to load.
-        # REPLACE is explicit because every caller republishes the whole table; APPEND would
-        # duplicate the series.
+        # REPLACE suits a caller republishing its whole table; corrections APPEND one row.
         d = self._gql(
             "mutation($i:CreateStaticModelRunRequestInput!){ "
             "createStaticModelRunRequest(input:$i){ success message "
@@ -176,7 +165,7 @@ class GraphqlStaticModelClient:
                     "datasetId": dataset_id,
                     "staticModelId": static_model_id,
                     "uploadId": upload_id,
-                    "writeDisposition": "REPLACE",
+                    "writeDisposition": write_disposition,
                 }
             },
         )
@@ -193,14 +182,15 @@ class GraphqlStaticModelClient:
         last = "unknown"
         for attempt in range(self._poll_attempts):
             try:
-                runs = {r.run_id: r for r in self.get_runs(dataset_id)}
-                run = runs.get(run_id)
-                if run:
-                    last = run.status
-                    if run.status in _TERMINAL:
-                        return
+                run = {r.run_id: r for r in self.get_runs(dataset_id)}.get(run_id)
             except Exception:
-                pass  # transient; retry on the next attempt
+                run = None  # transient; retry on the next attempt
+            if run:
+                last = run.status
+                if last == "SUCCESS":
+                    return
+                if last in _TERMINAL:
+                    raise RuntimeError(f"run {run_id} {last}; logs {run.logs_url}")
             if self._poll_sleep and attempt < self._poll_attempts - 1:
                 time.sleep(self._poll_sleep)
         # Falling out of the loop is NOT success, and used to be indistinguishable from it: the

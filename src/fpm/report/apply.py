@@ -1,7 +1,7 @@
 """Apply the inferred extract to the probed sample via the real derive_observed, to show the value.
 
-Uses the same evaluation path the live adapter uses (fpm.adapters.oso), so the authoring-time
-sample the maintainer sees matches what SLA evaluation will actually compute, including `derive`
+Uses `fpm.evaluate.derive_observed`, whose rules the hourly model template also follows, so the
+authoring-time sample the maintainer sees matches what SLA evaluation will actually compute, including `derive`
 ops (diff/age_seconds/age_days) and the extract `path` (JSONPath data_selector).
 """
 

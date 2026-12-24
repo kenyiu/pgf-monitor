@@ -33,8 +33,8 @@ BASE=https://raw.githubusercontent.com/filecoin-project/pgf-monitor/main
 | `$BASE/registry/<team>.yaml` | one team's commitments — see "Reading a manifest" below | changes by reviewed PR |
 | `$BASE/docs/kernel-coverage.md` | auto-generated matrix: every kernel function and the metrics monitoring it, naming every team | regenerated from the registry |
 | `$BASE/badges.json` | headline counts: kernel functions, monitored metrics, teams, coverage | regenerated from the registry |
-| `$BASE/data/observations.csv` | every reading: `observed_at, team, function_id, metric, observed_value, method, note` | rewritten nightly |
-| `$BASE/data/thresholds.csv` | the bar as it stood that day, same keys plus `threshold_op, threshold_value, source` | rewritten nightly |
+| `$BASE/data/observations.csv` | ARCHIVE of readings up to 2026-12-15: `observed_at, team, function_id, metric, observed_value, method, note` | **frozen**; never quote it as current |
+| `$BASE/data/thresholds.csv` | ARCHIVE of the bar on each of those days, same keys plus `threshold_op, threshold_value, source` | **frozen**; the current bar is `sla.threshold` in the manifest |
 
 ## Finding the teams
 
@@ -88,22 +88,22 @@ entry report `sla.statement`, `sla.metric`, `sla.threshold`, `sla.cadence`, and 
 **Who covers kernel function Y?** Fetch `$BASE/docs/kernel-coverage.md` and find Y's heading.
 Its table lists every team, metric, source host, and whether the entry is adopted or a draft.
 
-**Is it currently green?** Fetch `$BASE/data/observations.csv` for the newest `observed_at`
-and `$BASE/data/thresholds.csv` for the same day, then derive the outcome yourself:
+**Is it currently green?** Current readings are not in this repo: they are collected hourly on Artio
+and published once a day, by models that live in the Artio dataset `filecoin.pgf_monitor` and are
+edited there. A metric newly added to the registry has no readings until the Artio maintainers
+create its model. Read the
+[live dashboard](https://www.artio.so/filecoin/propgf-kernel-health-live/view), or, with an OSO API
+key, query `filecoin.filpgf_public.kernel_timeseries_metrics_by_project`
+(`$BASE/docs/public-datasets.md` is its contract). If you can reach neither, say so. Do not answer
+from the archived CSVs. With a reading and its bar, derive the outcome yourself:
 
-    observed_value empty  -> indeterminate   (no defensible number that day)
-    threshold_op empty    -> unscored        (measured, but no agreed bar)
-    otherwise             -> compare observed_value against threshold_value using threshold_op
+    no value     -> indeterminate   (no defensible number that day)
+    no bar       -> unscored        (measured, but no agreed bar)
+    otherwise    -> compare the value against the bar using its operator
 
-**Every `threshold_op` is empty today**, so the honest answer is "measured, not scored" for every
-metric — thresholds were withdrawn on 2026-08-20 pending executed agreements. Do not describe any
-team as passing or failing while that is true.
-
-Outcomes are DERIVED, never stored, so that a corrected bar re-judges history instead of leaving a
-frozen verdict behind. A day can carry more than one row for one commitment (a `backfill:` reading
-beside a `nightly` one); prefer the row that has a value, and `nightly` over a backfill when both
-do. Link the
-[live dashboard](https://www.artio.so/filecoin/propgf-kernel-health-live/view) for current status.
+Roughly half the metrics carry no bar, and those are "measured, not scored": never describe a team as
+passing or failing on one. Outcomes are DERIVED, never stored, so that a corrected bar re-judges
+history instead of leaving a frozen verdict behind.
 
 **How much ProPGF funding is attached?** This repo cannot tell you, and deliberately does not try.
 Award amounts are not secret, but for several grants the committee slate, the signed Exhibit B and
@@ -119,11 +119,10 @@ These exist because the registry is a governance artifact — overstating it mis
 funding decision.
 
 - **Never report a pass or a fail from a stored outcome.** Compliance is derived at read time
-  from the two CSVs, deliberately. A frozen verdict outlives the bar it was judged against: this
+  from the reading and that day's bar, deliberately. A frozen verdict outlives the bar it was judged against: this
   skill used to serve a `verdicts` array that still called four funded teams *failing* against
   thresholds withdrawn weeks earlier. That file is gone; do not reintroduce one.
-- Give the reading's date. `data/observations.csv` is rewritten nightly, so `max(observed_at)`
-  is the freshness of the answer — and if it is not yesterday or today, say so.
+- Give the reading's date (`sample_date`). If the newest is not yesterday or today, say so.
 - A threshold marked `PLACEHOLDER`, **or** any `# THRESHOLD … (placeholder, confirm with
   team)` comment above it, or a `@TODO-github-handle` maintainer, means **the team has not
   confirmed it yet**. Do not report these as commitments.
